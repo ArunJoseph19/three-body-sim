@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Three-Body Observatory — Cosmic Screensaver &amp; RKF45 Lab</title>
+    <script type="module" crossorigin src="./assets/index-C5eZwshz.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-ZfT5CC8d.css">
+  </head>
+  <body>
+    <div id="app" class="mode-screensaver">
+      <!-- Full-Viewport 60fps Canvas -->
+      <canvas id="sim-canvas" aria-label="2D Three-Body Gravitational Simulation"></canvas>
+
+      <!-- Drag-and-Drop Audio File Overlay -->
+      <div id="audio-drop-overlay" class="audio-drop-overlay hidden" aria-hidden="true">
+        <div class="audio-drop-card glass-panel">
+          <span class="audio-drop-icon">♪</span>
+          <span>Drop audio file to sync planets to the music</span>
+        </div>
+      </div>
+
+      <!-- Top-Center Subtle 3D POV Riding Badge (only shown in 3D POV) -->
+      <div id="pov-badge" class="pov-badge glass-panel hidden" aria-live="polite">
+        <span id="pov-badge-dot" class="pov-badge-dot"></span>
+        <span id="pov-badge-text">3D POV · FOLLOWING α CYAN</span>
+        <span class="pov-badge-hint">Drag to look · Scroll cockpit/chase</span>
+      </div>
+
+      <!-- =================================================================
+           SCREENSAVER MINIMAL FLOATING PILL (Default Landing UI)
+           ================================================================= -->
+      <nav id="screensaver-pill" class="screensaver-pill glass-panel" aria-label="Screensaver Controls">
+        <div class="ss-orbit-group">
+          <button id="btn-ss-prev" class="ss-icon-btn" type="button" title="Previous Eternal Orbit ([)">‹</button>
+          <button id="btn-ss-orbit-name" class="ss-orbit-label" type="button" title="Click for next eternal choreography">
+            <span id="ss-orbit-text">Figure-8 Choreography</span>
+            <span id="ss-orbit-tag" class="ss-orbit-tag">ETERNAL</span>
+          </button>
+          <button id="btn-ss-next" class="ss-icon-btn" type="button" title="Next Eternal Orbit (])">›</button>
+          <button
+            id="btn-ss-autocycle"
+            class="ss-icon-btn"
+            type="button"
+            title="Auto-Cycle Eternal Orbits every 60s (Off — stays on current orbit forever)"
+            aria-pressed="false"
+          >
+            ⟳
+          </button>
+        </div>
+
+        <span class="ss-divider" aria-hidden="true"></span>
+
+        <div class="ss-transport-group">
+          <button id="btn-ss-play" class="ss-icon-btn" type="button" title="Pause / Resume (Space)">⏸</button>
+          <button id="btn-ss-reset" class="ss-icon-btn" type="button" title="Reset Orbit (R)">↺</button>
+        </div>
+
+        <span class="ss-divider" aria-hidden="true"></span>
+
+        <!-- 3D Star-Rider POV Toggle & Color Picker -->
+        <div class="ss-pov-group" id="ss-pov-group">
+          <button
+            id="btn-ss-pov"
+            class="ss-pill-btn ss-pov-toggle"
+            type="button"
+            title="Toggle 3D Star-Rider POV Camera (V)"
+          >
+            <span>3D POV</span>
+          </button>
+          <div class="pov-color-dots" id="ss-pov-colors" aria-label="Choose Star Color to Follow in 3D">
+            <button
+              class="pov-dot pov-dot-0"
+              data-pov-index="0"
+              type="button"
+              title="Follow Star α (Cyan) in 3D POV (1)"
+              aria-label="Follow Cyan Star Alpha"
+            ></button>
+            <button
+              class="pov-dot pov-dot-1"
+              data-pov-index="1"
+              type="button"
+              title="Follow Star β (Gold) in 3D POV (2)"
+              aria-label="Follow Gold Star Beta"
+            ></button>
+            <button
+              class="pov-dot pov-dot-2"
+              data-pov-index="2"
+              type="button"
+              title="Follow Star γ (Rose) in 3D POV (3)"
+              aria-label="Follow Rose Star Gamma"
+            ></button>
+          </div>
+        </div>
+
+        <span class="ss-divider" aria-hidden="true"></span>
+
+        <button id="btn-ss-music" class="ss-pill-btn" type="button" title="Sync planets to Spotify or live music (M)">
+          <span class="eq-bars" id="ss-eq-bars" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </span>
+          <span id="ss-music-label">Music</span>
+        </button>
+
+        <button id="btn-open-advanced" class="ss-pill-btn ss-pill-accent" type="button" title="Open Advanced Physics Lab &amp; Controls (A)">
+          <span>⚙</span>
+          <span>Advanced</span>
+        </button>
+
+        <button id="btn-ss-fullscreen" class="ss-icon-btn" type="button" title="Toggle Fullscreen (F)">⛶</button>
+      </nav>
+
+      <!-- =================================================================
+           MUSIC & SPOTIFY SYNC FLOATING POPOVER
+           ================================================================= -->
+      <section id="music-popover" class="music-popover glass-panel hidden" aria-label="Music Sync Settings">
+        <div class="music-pop-header">
+          <div class="music-pop-title-row">
+            <span class="music-pop-dot" id="music-status-dot"></span>
+            <span class="section-title">MUSIC &amp; SPOTIFY SYNC</span>
+          </div>
+          <button id="btn-close-music" class="ss-icon-btn" type="button" title="Close Music Panel">✕</button>
+        </div>
+
+        <div class="music-source-grid">
+          <button
+            id="btn-audio-tab"
+            class="btn btn-secondary music-src-btn"
+            type="button"
+            title="Capture clean stereo audio from a browser tab like open.spotify.com or YouTube"
+          >
+            <span>🖥</span>
+            <span>Spotify / Tab</span>
+          </button>
+          <button
+            id="btn-audio-mic"
+            class="btn btn-secondary music-src-btn"
+            type="button"
+            title="Listen to Spotify Desktop, speakers, or room audio via microphone"
+          >
+            <span>🎙</span>
+            <span>Mic / Room</span>
+          </button>
+          <button
+            id="btn-audio-file"
+            class="btn btn-secondary music-src-btn"
+            type="button"
+            title="Play a local MP3, WAV, OGG, or FLAC audio file"
+          >
+            <span>♫</span>
+            <span>Audio File</span>
+          </button>
+          <input id="input-audio-file" type="file" accept="audio/*" class="hidden" />
+        </div>
+
+        <!-- Live Audio Meter & Active Source Bar -->
+        <div id="music-live-bar" class="music-live-bar hidden">
+          <div class="music-live-top">
+            <span id="music-source-name" class="music-source-name">Listening…</span>
+            <div class="music-live-actions">
+              <button id="btn-file-playpause" class="btn-inline hidden" type="button">Pause</button>
+              <button id="btn-audio-stop" class="btn-inline btn-inline-danger" type="button">Stop</button>
+            </div>
+          </div>
+          <div class="music-meters">
+            <div class="meter-col">
+              <div class="meter-track"><div id="meter-bass" class="meter-fill meter-bass"></div></div>
+              <span>BASS</span>
+            </div>
+            <div class="meter-col">
+              <div class="meter-track"><div id="meter-mid" class="meter-fill meter-mid"></div></div>
+              <span>MID</span>
+            </div>
+            <div class="meter-col">
+              <div class="meter-track"><div id="meter-treble" class="meter-fill meter-treble"></div></div>
+              <span>HIGH</span>
+            </div>
+          </div>
+        </div>
+
+        <p id="music-feedback" class="music-feedback">
+          Play Spotify in another browser tab &amp; click <strong>Spotify / Tab</strong> (check <em>"Also share tab audio"</em>), or use <strong>Mic / Room</strong> for the desktop app.
+        </p>
+
+        <!-- Motion Reactivity Style -->
+        <div class="music-style-block">
+          <div class="section-header">
+            <span class="control-sublabel">Motion Style</span>
+            <span id="music-style-hint" class="micro-hint">Free 3-Star Motion</span>
+          </div>
+          <div class="segmented segmented-full" id="music-mode-group">
+            <button
+              class="seg-btn active"
+              data-music-mode="symphony"
+              type="button"
+              title="No fixed pattern: Star α moves to Bass, Star β to Melody/Pitch, Star γ to Highs/Percussion"
+            >
+              3-Band Live
+            </button>
+            <button
+              class="seg-btn"
+              data-music-mode="pulse"
+              type="button"
+              title="Keep your chosen preset orbit while tempo, glow, trails &amp; beat ripples flow with the music"
+            >
+              Rhythm Pulse
+            </button>
+            <button
+              class="seg-btn"
+              data-music-mode="groove"
+              type="button"
+              title="Bass bends gravity G(t) and beat drops perturb your current orbit into new paths"
+            >
+              Gravity Groove
+            </button>
+          </div>
+          <div id="symphony-legend" class="symphony-legend">
+            <span class="sym-chip sym-alpha"><i></i>α Bass</span>
+            <span class="sym-chip sym-beta"><i></i>β Melody</span>
+            <span class="sym-chip sym-gamma"><i></i>γ Highs</span>
+          </div>
+        </div>
+
+        <!-- Sensitivity -->
+        <div class="music-slider-block">
+          <div class="section-header">
+            <label for="music-sensitivity-slider" class="control-sublabel">Music Reactivity</label>
+            <span id="music-sensitivity-readout" class="mono-accent">1.0×</span>
+          </div>
+          <input
+            id="music-sensitivity-slider"
+            class="range-input"
+            type="range"
+            min="0.3"
+            max="2.0"
+            step="0.05"
+            value="1.0"
+          />
+        </div>
+
+        <!-- Optional Spotify Embed Mini-Player Loader -->
+        <div class="spotify-embed-loader">
+          <span class="control-sublabel">Optional Spotify Mini-Player</span>
+          <div class="spotify-url-row">
+            <input
+              id="input-spotify-url"
+              class="text-input"
+              type="url"
+              placeholder="Paste Spotify track / playlist URL…"
+              autocomplete="off"
+            />
+            <button id="btn-load-spotify" class="btn btn-mini" type="button">Embed</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Optional Floating Spotify Corner Embed -->
+      <div id="spotify-embed-dock" class="spotify-embed-dock glass-panel hidden" aria-label="Spotify Mini Player">
+        <div class="spotify-dock-bar">
+          <span class="spotify-dock-title">SPOTIFY MINI-PLAYER</span>
+          <button id="btn-close-spotify-embed" class="ss-icon-btn" type="button" title="Close Spotify Player">✕</button>
+        </div>
+        <iframe
+          id="spotify-iframe"
+          class="spotify-iframe"
+          title="Spotify Player"
+          allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+          loading="lazy"
+        ></iframe>
+      </div>
+
+      <!-- =================================================================
+           ADVANCED LAB: TOP-LEFT TELEMETRY HUD (Hidden in Screensaver Mode)
+           ================================================================= -->
+      <header class="hud-telemetry glass-panel advanced-only" aria-label="Astrophysics Telemetry">
+        <div class="hud-header-row">
+          <div class="brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <span class="brand-title">THREE-BODY OBSERVATORY</span>
+            <span id="engine-g-badge" class="engine-badge">RKF45 · G=1.00</span>
+          </div>
+          <div id="status-pill" class="status-pill status-paused">PAUSED · EDITABLE</div>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="metric">
+            <span class="metric-label">ELAPSED TIME (t)</span>
+            <span id="tel-time" class="metric-value">0.000</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">TOTAL ENERGY (E)</span>
+            <span id="tel-energy" class="metric-value">-1.287142</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">DRIFT (|ΔE / E₀|)</span>
+            <span id="tel-drift" class="metric-value drift-good">0.00e+0</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">ANG. MOMENTUM (Lz)</span>
+            <span id="tel-angmom" class="metric-value">+0.000000</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">BARYCENTER (CM)</span>
+            <span id="tel-barycenter" class="metric-value">(+0.00, +0.00)</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">ADAPTIVE STEP (h)</span>
+            <span id="tel-step" class="metric-value">2.00e-3</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- =================================================================
+           ADVANCED LAB: RIGHT CONTROL DOCK (Hidden in Screensaver Mode)
+           ================================================================= -->
+      <aside id="control-dock" class="control-dock glass-panel advanced-only" aria-label="Advanced Simulation Controls">
+        <!-- Advanced Mode Header -->
+        <div class="dock-top-bar">
+          <span class="dock-top-title">⚙ ADVANCED LAB</span>
+          <button
+            id="btn-close-advanced"
+            class="btn btn-mini btn-screensaver-return"
+            type="button"
+            title="Return to clean Screensaver view keeping your current setup (Esc)"
+          >
+            ✕ Screensaver
+          </button>
+        </div>
+
+        <!-- Playback Controls -->
+        <section class="panel-section">
+          <div class="playback-row">
+            <button id="btn-play-pause" class="btn btn-primary" type="button" title="Play / Pause (Space)">
+              <span id="play-icon">▶</span>
+              <span id="play-label">Launch</span>
+            </button>
+            <button id="btn-reset" class="btn btn-secondary" type="button" title="Reset to Saved Starting State (R)">
+              ↺ Reset
+            </button>
+            <button id="btn-clear" class="btn btn-ghost" type="button" title="Clear to Neutral Sandbox">
+              Clear
+            </button>
+          </div>
+          <div class="snapshot-bar">
+            <span id="snapshot-status" class="snapshot-label">Start state saved (Press R to restore)</span>
+            <button id="btn-save-snapshot" class="btn-inline hidden" type="button" title="Save current positions, velocities, and masses as Reset starting state">
+              Save as Start
+            </button>
+          </div>
+        </section>
+
+        <!-- Presets & Chaotic Trisolaris Generator -->
+        <section class="panel-section">
+          <div class="section-header">
+            <label for="preset-select" class="section-title">ORBITAL PRESETS (14)</label>
+            <span id="preset-badge" class="micro-badge">Periodic</span>
+          </div>
+          <select id="preset-select" class="select-input"></select>
+          <p id="preset-description" class="preset-desc"></p>
+          <button id="btn-trisolaris" class="btn btn-chaos" type="button">
+            ✦ Chaotic Trisolaris Generator
+          </button>
+        </section>
+
+        <!-- Mass Controls (m1, m2, m3) -->
+        <section class="panel-section">
+          <div class="section-header">
+            <span class="section-title">STELLAR MASSES (0.1 – 50)</span>
+            <span class="micro-hint">r ∝ m¹ᐟ³</span>
+          </div>
+          <div id="mass-controls" class="mass-list"></div>
+        </section>
+
+        <!-- Speed, Gravity & Physics Controls -->
+        <section class="panel-section">
+          <div class="section-header">
+            <label for="speed-slider" class="section-title">SIMULATION SPEED</label>
+            <span id="speed-readout" class="mono-accent">1.0×</span>
+          </div>
+          <input
+            id="speed-slider"
+            class="range-input"
+            type="range"
+            min="0"
+            max="1000"
+            value="434"
+          />
+          <div class="chip-row" id="speed-chips">
+            <button class="chip" data-speed="0.25" type="button">0.25×</button>
+            <button class="chip" data-speed="1" type="button">1×</button>
+            <button class="chip" data-speed="3" type="button">3×</button>
+            <button class="chip" data-speed="10" type="button">10×</button>
+            <button class="chip" data-speed="20" type="button">20×</button>
+          </div>
+
+          <!-- Gravity Strength G -->
+          <div class="slider-compact">
+            <div class="section-header">
+              <label for="gravity-slider" class="control-sublabel">Gravity Strength (G)</label>
+              <span id="gravity-readout" class="mono-accent">1.00</span>
+            </div>
+            <input
+              id="gravity-slider"
+              class="range-input"
+              type="range"
+              min="0.25"
+              max="3.0"
+              step="0.05"
+              value="1.0"
+            />
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Camera Perspective</span>
+            <div class="segmented" id="lab-view-mode-group">
+              <button class="seg-btn active" data-view="2d" type="button">2D Top-Down</button>
+              <button class="seg-btn" data-view="pov3d" type="button">3D POV</button>
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Follow Star (3D)</span>
+            <div class="pov-star-pills" id="lab-pov-target-group">
+              <button class="pov-star-pill active" data-pov-index="0" type="button">
+                <i class="orb-0"></i>α Cyan
+              </button>
+              <button class="pov-star-pill" data-pov-index="1" type="button">
+                <i class="orb-1"></i>β Gold
+              </button>
+              <button class="pov-star-pill" data-pov-index="2" type="button">
+                <i class="orb-2"></i>γ Rose
+              </button>
+            </div>
+          </div>
+
+          <div class="momentum-row">
+            <label class="toggle-label" title="Keep net linear momentum strictly zero whenever editing velocities or masses">
+              <input id="toggle-zero-momentum" type="checkbox" checked />
+              <span class="toggle-switch"></span>
+              <span>Zero Net Momentum</span>
+            </label>
+            <button
+              id="btn-pin-barycenter"
+              class="btn btn-mini"
+              type="button"
+              title="Zero system momentum and center barycenter at (0, 0)"
+            >
+              Pin CM
+            </button>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel" title="Compact scale preserves point-like close slingshots; Stellar scale uses visible star radii">
+              Collision Radius
+            </span>
+            <div class="segmented" id="radius-scale-group">
+              <button class="seg-btn active" data-scale="stellar" type="button">Stellar</button>
+              <button class="seg-btn" data-scale="compact" type="button">Compact</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Visuals, Appearance & Music Sync -->
+        <section class="panel-section">
+          <div class="section-header">
+            <label for="trail-slider" class="section-title">VISUALS &amp; TRAILS</label>
+            <span id="trail-readout" class="mono-accent">1600 pts</span>
+          </div>
+          <input
+            id="trail-slider"
+            class="range-input"
+            type="range"
+            min="0"
+            max="4000"
+            step="50"
+            value="1600"
+          />
+
+          <div class="dual-slider-grid">
+            <div class="slider-compact">
+              <div class="section-header">
+                <label for="star-size-slider" class="control-sublabel">Star Size</label>
+                <span id="star-size-readout" class="mono-accent">1.0×</span>
+              </div>
+              <input
+                id="star-size-slider"
+                class="range-input"
+                type="range"
+                min="0.5"
+                max="2.2"
+                step="0.05"
+                value="1.0"
+              />
+            </div>
+            <div class="slider-compact">
+              <div class="section-header">
+                <label for="glow-slider" class="control-sublabel">Star Glow</label>
+                <span id="glow-readout" class="mono-accent">1.0×</span>
+              </div>
+              <input
+                id="glow-slider"
+                class="range-input"
+                type="range"
+                min="0.4"
+                max="2.0"
+                step="0.05"
+                value="1.0"
+              />
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Trail Palette</span>
+            <div class="segmented" id="trail-mode-group">
+              <button class="seg-btn active" data-mode="body" type="button">Star Hue</button>
+              <button class="seg-btn" data-mode="velocity" type="button">Velocity</button>
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Camera Perspective</span>
+            <div class="segmented" id="lab-view-mode-group">
+              <button class="seg-btn active" data-view="2d" type="button">2D Top-Down</button>
+              <button class="seg-btn" data-view="pov3d" type="button">3D POV</button>
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Follow Star (3D)</span>
+            <div class="pov-star-pills" id="lab-pov-target-group">
+              <button class="pov-star-pill active" data-pov-index="0" type="button">
+                <i class="orb-0"></i>α Cyan
+              </button>
+              <button class="pov-star-pill" data-pov-index="1" type="button">
+                <i class="orb-1"></i>β Gold
+              </button>
+              <button class="pov-star-pill" data-pov-index="2" type="button">
+                <i class="orb-2"></i>γ Rose
+              </button>
+            </div>
+          </div>
+
+          <div class="momentum-row">
+            <label class="toggle-label" title="Automatically track the barycenter and zoom to frame the system (T)">
+              <input id="toggle-auto-track" type="checkbox" checked />
+              <span class="toggle-switch"></span>
+              <span>Auto-Track Camera</span>
+            </label>
+            <button id="btn-fit-camera" class="btn btn-mini" type="button" title="Reframe all stars (C)">
+              Fit View
+            </button>
+          </div>
+
+          <div class="pill-toggles">
+            <button id="toggle-grid" class="pill-btn active" type="button">Grid</button>
+            <button id="toggle-barycenter" class="pill-btn active" type="button">CM Crosshair</button>
+            <button id="toggle-vectors" class="pill-btn" type="button">Live Vectors</button>
+            <button id="toggle-horizon" class="pill-btn active" type="button">R=18 Ring</button>
+          </div>
+
+          <button id="btn-lab-music" class="btn btn-music-cta" type="button">
+            <span>♪</span>
+            <span id="lab-music-label">Music &amp; Spotify Sync (Off)</span>
+          </button>
+        </section>
+      </aside>
+
+      <!-- Dramatic End-State Overlay Banner (Hyperbolic Escape / Stellar Collision) -->
+      <section id="endstate-banner" class="endstate-banner hidden" role="alert" aria-live="assertive">
+        <div class="endstate-glow"></div>
+        <div class="endstate-header">
+          <span id="endstate-tag" class="endstate-tag">HYPERBOLIC EJECTION</span>
+          <span id="endstate-time" class="endstate-time">t = 67.56</span>
+        </div>
+        <h2 id="endstate-title" class="endstate-title">Star α Escaped System Gravity</h2>
+        <p id="endstate-subtitle" class="endstate-subtitle"></p>
+        <div id="endstate-stats" class="endstate-stats"></div>
+        <div class="endstate-actions">
+          <button id="btn-end-replay" class="btn btn-primary" type="button">↺ Replay (R)</button>
+          <button id="btn-end-edit" class="btn btn-secondary" type="button">Reset &amp; Edit</button>
+          <button id="btn-end-eternal" class="btn btn-ghost" type="button">✦ Eternal Orbit</button>
+          <button id="btn-end-continue" class="btn btn-ghost hidden" type="button">Continue</button>
+        </div>
+      </section>
+
+      <!-- Bottom-Left Context-Aware Hints (Advanced Mode) -->
+      <footer id="canvas-hint" class="canvas-hint glass-panel advanced-only">
+        Drag stars to reposition · Drag arrowheads for velocity · Wheel to zoom · Drag space to pan
+      </footer>
+    </div>
+
+  </body>
+</html>
