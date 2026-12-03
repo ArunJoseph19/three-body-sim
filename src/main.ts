@@ -1,18 +1,26 @@
 /**
- * Three-Body Observatory — Main Application Entry & Loop Controller
+ * Three-Body Observatory — Main Application Controller
  *
- * Orchestrates the RKF45 PhysicsEngine, 60fps SpaceRenderer, SimulationUI,
- * custom starting-state snapshots, and direct canvas pointer manipulation.
+ * Defaults to an uncluttered full-screen Cosmic Screensaver cycling verified
+ * eternal 3-body choreographies, with seamless one-click expansion into the
+ * full RKF45 Astrophysics Lab and real-time 60fps Music & Spotify Sync.
  */
 
 import {
+  MusicSyncEngine,
+  type AudioFeatures,
+  type MusicMotionMode,
+} from './audio.ts';
+import {
   COMPACT_RADIUS_BASE,
+  G,
   PhysicsEngine,
   STAR_RADIUS_BASE,
   cloneSnapshot,
   type BodySnapshot,
 } from './physics.ts';
 import {
+  ETERNAL_PRESETS,
   PRESETS,
   createCleanSandbox,
   generateChaoticTrisolaris,
@@ -24,10 +32,13 @@ import {
   type RenderOptions,
   type TrailColorMode,
 } from './renderer.ts';
-import { SimulationUI } from './ui.ts';
+import { SimulationUI, type AppMode } from './ui.ts';
 
 /** Dimensionless simulation time units advanced per real second at 1.0x speed */
 const BASE_SIM_TIME_PER_SEC = 1.25;
+
+/** Seconds per eternal choreography when Screensaver Auto-Cycle is enabled */
+const AUTO_CYCLE_INTERVAL_SEC = 60;
 
 function initApp(): void {
   const canvas = document.getElementById('sim-canvas') as HTMLCanvasElement | null;
@@ -35,23 +46,36 @@ function initApp(): void {
     throw new Error('Missing #sim-canvas element');
   }
 
-  const initialPreset: PresetDefinition = PRESETS[0]; // Figure-8 Choreography
+  const initialPreset: PresetDefinition = ETERNAL_PRESETS[0]; // Figure-8 Choreography
   const initialBodies = initialPreset.createBodies();
 
   const engine = new PhysicsEngine(initialBodies, initialPreset.radiusScale);
   const renderer = new SpaceRenderer(canvas);
+  const musicEngine = new MusicSyncEngine();
+
+  // App presentation mode (Screensaver by default, full Lab on demand)
+  let appMode: AppMode = 'screensaver';
+  let eternalIndex = 0;
+  let autoCycleEnabled = true;
+  let autoCycleElapsedSec = 0;
 
   // Saved Custom Starting State snapshot for hard Reset (R)
   let savedStartSnapshot: BodySnapshot[] = cloneSnapshot(initialBodies);
   let savedRadiusScale = initialPreset.radiusScale;
+  let savedGravity = G;
   let hasCustomSnapshot = false;
   let editedMidRun = false;
 
-  // Simulation playback & configuration state
+  // Simulation playback & physics config
   let isRunning = true;
   let speedMultiplier = initialPreset.recommendedSpeed;
   let zeroMomentumMode = true;
   let ignoreEndStatesOverride = false;
+
+  // Music Sync state
+  let musicMode: MusicMotionMode = 'pulse';
+  let musicSensitivity = 1.0;
+  let smoothedMusicTempo = 1.0;
 
   const renderOptions: RenderOptions = {
     showGrid: true,
@@ -61,6 +85,8 @@ function initApp(): void {
     trailLength: initialPreset.recommendedTrailLength,
     trailColorMode: 'body',
     autoTrackCamera: true,
+    starSizeScale: 1.0,
+    glowIntensity: 1.0,
   };
 
   // Interactive pointer / drag state
@@ -72,7 +98,8 @@ function initApp(): void {
   let lastPointerY = 0;
 
   function isEditableNow(): boolean {
-    return !isRunning && engine.endState === null;
+    // Allow direct canvas dragging of stars & velocity arrows when paused in Advanced Lab
+    return appMode === 'advanced' && !isRunning && engine.endState === null;
   }
 
   function applyZeroMomentumPreserveBody(editedIndex: number): void {
@@ -96,12 +123,20 @@ function initApp(): void {
     }
   }
 
+  function pauseAutoCycleForCustomWork(): void {
+    if (autoCycleEnabled) {
+      autoCycleEnabled = false;
+      ui.setAutoCycleActive(false);
+    }
+  }
+
   function commitInteractiveEdit(preserveCustomBadge = true): void {
+    pauseAutoCycleForCustomWork();
     engine.syncFromBodies(true);
     if (engine.time === 0) {
-      // Pre-launch edit automatically updates the saved Custom Starting State snapshot
       savedStartSnapshot = engine.getSnapshot();
       savedRadiusScale = engine.getRadiusScale();
+      savedGravity = engine.getGravity();
       hasCustomSnapshot = true;
       editedMidRun = false;
       renderer.clearTrails();
@@ -118,21 +153,39 @@ function initApp(): void {
     ui.updateTelemetry(engine.getTelemetry(), engine.bodies);
   }
 
-  function loadPreset(presetId: string, autoStart = true): void {
+  function loadPreset(
+    presetId: string,
+    autoStart = true,
+    withFade = false
+  ): void {
     const preset = PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
+
+    const eIdx = ETERNAL_PRESETS.findIndex((p) => p.id === preset.id);
+    if (eIdx >= 0) {
+      eternalIndex = eIdx;
+    } else {
+      // Chaotic presets shouldn't silently cycle away while the user watches them
+      pauseAutoCycleForCustomWork();
+    }
 
     const bodies = preset.createBodies();
     savedStartSnapshot = cloneSnapshot(bodies);
     savedRadiusScale = preset.radiusScale;
+    savedGravity = G;
     hasCustomSnapshot = false;
     editedMidRun = false;
     ignoreEndStatesOverride = false;
+    autoCycleElapsedSec = 0;
 
+    engine.setGravity(G, false);
+    engine.setAudioGravityModulation(1.0, false);
     engine.setRadiusScale(preset.radiusScale);
     engine.loadState(bodies);
     renderer.clearTrails();
     renderer.clearShockwave();
+    renderer.clearBeatRipples();
+    if (withFade) renderer.triggerTransitionFade();
     renderer.recordTrailSample(engine.bodies);
 
     speedMultiplier = preset.recommendedSpeed;
@@ -144,6 +197,7 @@ function initApp(): void {
     isRunning = autoStart;
     ui.setPresetMetadata(preset.id);
     ui.setSpeedDisplay(speedMultiplier, true);
+    ui.setGravityDisplay(G, true);
     ui.setTrailLengthDisplay(renderOptions.trailLength);
     ui.setRadiusScaleMode(
       preset.radiusScale <= COMPACT_RADIUS_BASE * 2 ? 'compact' : 'stellar'
@@ -156,13 +210,22 @@ function initApp(): void {
     ui.updateTelemetry(engine.getTelemetry(), engine.bodies);
   }
 
+  function stepEternalOrbit(delta: -1 | 1): void {
+    eternalIndex =
+      (eternalIndex + delta + ETERNAL_PRESETS.length) % ETERNAL_PRESETS.length;
+    loadPreset(ETERNAL_PRESETS[eternalIndex].id, true, true);
+  }
+
   function loadTrisolaris(): void {
+    pauseAutoCycleForCustomWork();
     const bodies = generateChaoticTrisolaris();
     savedStartSnapshot = cloneSnapshot(bodies);
     savedRadiusScale = STAR_RADIUS_BASE;
+    savedGravity = engine.getGravity();
     hasCustomSnapshot = true;
     editedMidRun = false;
     ignoreEndStatesOverride = false;
+    autoCycleElapsedSec = 0;
 
     engine.setRadiusScale(STAR_RADIUS_BASE);
     engine.loadState(bodies);
@@ -193,7 +256,9 @@ function initApp(): void {
   function resetToSnapshot(autoPlay = false): void {
     ignoreEndStatesOverride = false;
     editedMidRun = false;
+    autoCycleElapsedSec = 0;
 
+    engine.setGravity(savedGravity, false);
     engine.setRadiusScale(savedRadiusScale);
     engine.loadState(cloneSnapshot(savedStartSnapshot));
     renderer.clearTrails();
@@ -204,6 +269,7 @@ function initApp(): void {
     renderer.fitBodies(engine.bodies, tel.barycenter);
 
     isRunning = autoPlay;
+    ui.setGravityDisplay(savedGravity, true);
     ui.setRadiusScaleMode(
       savedRadiusScale <= COMPACT_RADIUS_BASE * 2 ? 'compact' : 'stellar'
     );
@@ -215,13 +281,16 @@ function initApp(): void {
   }
 
   function clearSandbox(): void {
+    pauseAutoCycleForCustomWork();
     const bodies = createCleanSandbox();
     savedStartSnapshot = cloneSnapshot(bodies);
     savedRadiusScale = STAR_RADIUS_BASE;
+    savedGravity = G;
     hasCustomSnapshot = true;
     editedMidRun = false;
     ignoreEndStatesOverride = false;
 
+    engine.setGravity(G, false);
     engine.setRadiusScale(STAR_RADIUS_BASE);
     engine.loadState(bodies);
     renderer.clearTrails();
@@ -234,8 +303,9 @@ function initApp(): void {
     ui.setPresetMetadata(
       '__custom__',
       'Clean Sandbox',
-      'Neutral 3-star canvas ready for custom experiments. Drag stars and velocity vectors, adjust masses, then press Launch (Space).'
+      'Neutral 3-star canvas ready for custom experiments. Drag stars and velocity vectors, adjust masses, then press Launch or return to Screensaver.'
     );
+    ui.setGravityDisplay(G, true);
     ui.setRadiusScaleMode('stellar');
     ui.setSnapshotDirty(false, true);
     ui.syncMassControls(engine.bodies);
@@ -247,14 +317,30 @@ function initApp(): void {
   function saveCurrentAsSnapshot(): void {
     savedStartSnapshot = engine.getSnapshot();
     savedRadiusScale = engine.getRadiusScale();
+    savedGravity = engine.getGravity();
     hasCustomSnapshot = true;
     editedMidRun = false;
     ui.setSnapshotDirty(false, true);
   }
 
+  function setAppMode(mode: AppMode): void {
+    appMode = mode;
+    ui.setAppMode(mode);
+
+    if (mode === 'screensaver') {
+      // Returning to clean Screensaver preserves ALL custom configs & resumes smoothly!
+      hoveredTarget = null;
+      draggingTarget = null;
+      updateCanvasCursor();
+      if (!isRunning && engine.endState === null) {
+        isRunning = true;
+        ui.updatePlaybackState(true, null);
+      }
+    }
+  }
+
   function togglePlayPause(): void {
     if (engine.endState !== null) {
-      // If halted on end-state, hitting Launch/Space replays from the saved start snapshot
       resetToSnapshot(true);
       return;
     }
@@ -267,12 +353,39 @@ function initApp(): void {
     ui.updatePlaybackState(isRunning, engine.endState);
   }
 
+  function syncMusicStoppedState(): void {
+    engine.setAudioGravityModulation(1.0, false);
+    smoothedMusicTempo = 1.0;
+    ui.updateMusicConnectionUI(false, 'none', 'Off');
+  }
+
+  musicEngine.setOnEnded(() => {
+    syncMusicStoppedState();
+    ui.setMusicFeedback('Audio stream ended. Pick a source to sync again.', false);
+  });
+
   const ui = new SimulationUI(PRESETS, engine.bodies, {
+    onSetAppMode: (mode) => setAppMode(mode),
+    onStepEternalOrbit: (delta) => stepEternalOrbit(delta),
+    onAutoCycleToggle: (enabled) => {
+      autoCycleEnabled = enabled;
+      autoCycleElapsedSec = 0;
+    },
+
     onTogglePlay: () => togglePlayPause(),
     onReset: (autoPlay = false) => resetToSnapshot(autoPlay),
+    onResetAndEdit: () => {
+      resetToSnapshot(false);
+      setAppMode('advanced');
+    },
+    onReturnToEternal: () => {
+      autoCycleEnabled = true;
+      ui.setAutoCycleActive(true);
+      loadPreset(ETERNAL_PRESETS[eternalIndex].id, true, true);
+    },
     onClear: () => clearSandbox(),
     onSaveSnapshot: () => saveCurrentAsSnapshot(),
-    onSelectPreset: (id) => loadPreset(id, true),
+    onSelectPreset: (id) => loadPreset(id, true, false),
     onGenerateTrisolaris: () => loadTrisolaris(),
 
     onMassChange: (index, newMass) => {
@@ -287,6 +400,23 @@ function initApp(): void {
 
     onSpeedChange: (mult) => {
       speedMultiplier = mult;
+    },
+
+    onGravityChange: (g) => {
+      pauseAutoCycleForCustomWork();
+      engine.setGravity(g, true);
+      if (engine.time === 0) {
+        savedGravity = g;
+      }
+      ui.updateTelemetry(engine.getTelemetry(), engine.bodies);
+    },
+
+    onStarSizeChange: (scale) => {
+      renderOptions.starSizeScale = scale;
+    },
+
+    onGlowIntensityChange: (intensity) => {
+      renderOptions.glowIntensity = intensity;
     },
 
     onZeroMomentumToggle: (enabled) => {
@@ -366,6 +496,56 @@ function initApp(): void {
       isRunning = true;
       ui.updateEndStateBanner(null, engine.bodies);
       ui.updatePlaybackState(true, null);
+    },
+
+    // Music & Spotify Sync callbacks
+    onStartAudioTab: async () => {
+      await musicEngine.startTabCapture();
+      ui.updateMusicConnectionUI(
+        true,
+        musicEngine.getSourceKind(),
+        musicEngine.getSourceLabel()
+      );
+    },
+
+    onStartAudioMic: async () => {
+      await musicEngine.startMicCapture();
+      ui.updateMusicConnectionUI(
+        true,
+        musicEngine.getSourceKind(),
+        musicEngine.getSourceLabel()
+      );
+    },
+
+    onStartAudioFile: async (file: File) => {
+      await musicEngine.startAudioFile(file);
+      ui.updateMusicConnectionUI(
+        true,
+        musicEngine.getSourceKind(),
+        musicEngine.getSourceLabel()
+      );
+    },
+
+    onToggleFilePlayback: () => musicEngine.toggleFilePlayback(),
+
+    onStopAudio: () => {
+      musicEngine.stop();
+      syncMusicStoppedState();
+      ui.setMusicFeedback(
+        'Audio sync disconnected. Play Spotify in a tab and click Spotify / Tab anytime.',
+        false
+      );
+    },
+
+    onMusicModeChange: (mode) => {
+      musicMode = mode;
+      if (mode === 'pulse') {
+        engine.setAudioGravityModulation(1.0, false);
+      }
+    },
+
+    onMusicSensitivityChange: (sens) => {
+      musicSensitivity = sens;
     },
   });
 
@@ -447,7 +627,6 @@ function initApp(): void {
       return;
     }
 
-    // Hover feedback when paused
     hoveredTarget = renderer.hitTest(sx, sy, engine.bodies, isEditableNow());
     updateCanvasCursor();
   });
@@ -502,15 +681,35 @@ function initApp(): void {
     if (ev.code === 'Space') {
       ev.preventDefault();
       togglePlayPause();
+    } else if (ev.key === 'Escape') {
+      if (ui.isMusicOpen()) {
+        ui.setMusicPopoverOpen(false);
+      } else if (appMode === 'advanced') {
+        setAppMode('screensaver');
+      }
+    } else if (ev.key === 'a' || ev.key === 'A') {
+      setAppMode(appMode === 'screensaver' ? 'advanced' : 'screensaver');
+    } else if (ev.key === 'm' || ev.key === 'M') {
+      ui.toggleMusicPopover();
+    } else if (ev.key === '[') {
+      stepEternalOrbit(-1);
+    } else if (ev.key === ']') {
+      stepEternalOrbit(1);
     } else if (ev.key === 'r' || ev.key === 'R') {
       ev.preventDefault();
-      resetToSnapshot(ev.shiftKey);
+      resetToSnapshot(appMode === 'screensaver' || ev.shiftKey);
     } else if (ev.key === 't' || ev.key === 'T') {
       renderOptions.autoTrackCamera = !renderOptions.autoTrackCamera;
       ui.setAutoTrackChecked(renderOptions.autoTrackCamera);
     } else if (ev.key === 'c' || ev.key === 'C' || ev.key === '0') {
       const tel = engine.getTelemetry();
       renderer.fitBodies(engine.bodies, tel.barycenter);
+    } else if (ev.key === 'f' || ev.key === 'F') {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.();
+      } else {
+        void document.exitFullscreen?.();
+      }
     }
   });
 
@@ -518,11 +717,12 @@ function initApp(): void {
     renderer.resize();
   });
 
-  // Initialize default view cleanly (Figure-8 Choreography running live!)
-  loadPreset(initialPreset.id, true);
+  // Launch straight into clean Cosmic Screensaver on Figure-8 Choreography!
+  setAppMode('screensaver');
+  loadPreset(initialPreset.id, true, false);
 
   // =========================================================================
-  // 60fps Master Animation & Adaptive Astrophysics Loop
+  // 60fps Master Animation, Music Sync & Adaptive RKF45 Loop
   // =========================================================================
   let lastFrameMs = performance.now();
   let lastHudUpdateMs = 0;
@@ -531,8 +731,57 @@ function initApp(): void {
     const frameDtSec = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) * 0.001));
     lastFrameMs = nowMs;
 
+    // 1. Sample real-time music spectrum (no-op idle struct when audio is off)
+    const audio: AudioFeatures = musicEngine.sample(frameDtSec, musicSensitivity);
+
+    // 2. Smoothly derive musical tempo warp & optional Gravity Groove modulation
+    if (audio.active) {
+      const targetTempo = Math.min(
+        3.2,
+        Math.max(0.35, 0.42 + audio.energy * 1.45 + audio.beat * 0.95)
+      );
+      const tempoLerp = 1 - Math.exp(-8.5 * frameDtSec);
+      smoothedMusicTempo += (targetTempo - smoothedMusicTempo) * tempoLerp;
+
+      if (musicMode === 'groove') {
+        const gMod = 0.72 + audio.bass * 0.65 + audio.beat * 0.25;
+        engine.setAudioGravityModulation(gMod, true);
+        if (audio.beatTriggered && audio.bass > 0.32 && isRunning) {
+          engine.applyAudioBeatPulse(0.055 * musicSensitivity * audio.bass);
+        }
+      } else {
+        engine.setAudioGravityModulation(1.0, false);
+      }
+
+      if (audio.beatTriggered && isRunning) {
+        const currentTel = engine.getTelemetry();
+        renderer.spawnBeatRipple(
+          currentTel.barycenter,
+          0.55 + audio.bass * 0.65
+        );
+      }
+    } else {
+      smoothedMusicTempo += (1.0 - smoothedMusicTempo) * (1 - Math.exp(-6 * frameDtSec));
+      engine.setAudioGravityModulation(1.0, false);
+    }
+
+    // 3. Screensaver Auto-Cycle across verified eternal choreographies
+    if (
+      appMode === 'screensaver' &&
+      autoCycleEnabled &&
+      isRunning &&
+      engine.endState === null
+    ) {
+      autoCycleElapsedSec += frameDtSec;
+      if (autoCycleElapsedSec >= AUTO_CYCLE_INTERVAL_SEC) {
+        stepEternalOrbit(1);
+      }
+    }
+
+    // 4. Advance high-precision RKF45 physics engine
     if (isRunning && engine.endState === null) {
-      const simDt = frameDtSec * BASE_SIM_TIME_PER_SEC * speedMultiplier;
+      const effectiveSpeed = speedMultiplier * (audio.active ? smoothedMusicTempo : 1.0);
+      const simDt = frameDtSec * BASE_SIM_TIME_PER_SEC * effectiveSpeed;
 
       const result = engine.advance(simDt, {
         detectEndStates: !ignoreEndStatesOverride,
@@ -558,6 +807,7 @@ function initApp(): void {
 
     const telemetry = engine.getTelemetry();
 
+    // 5. Auto-Track Camera
     if (renderOptions.autoTrackCamera && draggingTarget === null) {
       renderer.updateAutoTrack(
         engine.bodies,
@@ -567,17 +817,31 @@ function initApp(): void {
       );
     }
 
-    renderer.render(engine.bodies, telemetry, engine.endState, renderOptions, {
-      isEditable: isEditableNow(),
-      hovered: hoveredTarget,
-      dragging: draggingTarget,
-      selectedBodyIndex: draggingTarget?.index ?? hoveredTarget?.index ?? null,
-    });
+    // 6. 60fps Canvas Render
+    renderer.render(
+      engine.bodies,
+      telemetry,
+      engine.endState,
+      renderOptions,
+      {
+        isEditable: isEditableNow(),
+        hovered: hoveredTarget,
+        dragging: draggingTarget,
+        selectedBodyIndex: draggingTarget?.index ?? hoveredTarget?.index ?? null,
+      },
+      audio
+    );
 
-    // Update HUD telemetry smoothly (~20Hz) so DOM touches never impact 60fps canvas
+    // 7. Audio meters & throttled ~20Hz HUD telemetry updates
+    if (audio.active) {
+      ui.updateMusicMeters(audio);
+    }
+
     if (nowMs - lastHudUpdateMs >= 48) {
       lastHudUpdateMs = nowMs;
-      ui.updateTelemetry(telemetry, engine.bodies);
+      if (appMode === 'advanced') {
+        ui.updateTelemetry(telemetry, engine.bodies);
+      }
     }
 
     requestAnimationFrame(frame);

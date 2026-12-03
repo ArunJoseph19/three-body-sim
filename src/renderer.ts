@@ -19,6 +19,7 @@ import {
   type Telemetry,
   type Vec2,
 } from './physics.ts';
+import type { AudioFeatures } from './audio.ts';
 
 export type TrailColorMode = 'body' | 'velocity';
 
@@ -51,6 +52,10 @@ export interface RenderOptions {
   trailLength: number;
   trailColorMode: TrailColorMode;
   autoTrackCamera: boolean;
+  /** Visual star size multiplier (0.5x - 2.2x) */
+  starSizeScale: number;
+  /** Atmospheric corona & glow multiplier (0.4x - 2.0x) */
+  glowIntensity: number;
 }
 
 interface BackgroundStar {
@@ -68,6 +73,13 @@ interface ShockwaveSpark {
   speed: number;
   size: number;
   color: string;
+}
+
+interface BeatRipple {
+  bornMs: number;
+  originWorld: Vec2;
+  strength: number;
+  rgb: string;
 }
 
 const MAX_TRAIL_CAPACITY = 4000;
@@ -168,10 +180,13 @@ export class SpaceRenderer {
   // Smoothed reference speed for velocity-colored trails
   private speedReference = 1.5;
 
-  // Starfield & shockwave particles
+  // Starfield, music ripples, transition veil & shockwave particles
   private bgStars: BackgroundStar[] = [];
   private shockwaveStartMs: number | null = null;
   private shockwaveSparks: ShockwaveSpark[] = [];
+  private beatRipples: BeatRipple[] = [];
+  private transitionStartMs: number | null = null;
+  private currentStarSizeScale = 1.0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -264,6 +279,30 @@ export class SpaceRenderer {
     this.shockwaveSparks = [];
   }
 
+  /** Spawn a subtle expanding gravitational-wave ripple on a musical beat drop */
+  public spawnBeatRipple(originWorld: Vec2, strength: number): void {
+    const palette = ['56, 189, 248', '168, 85, 247', '251, 191, 36', '251, 113, 133'];
+    const rgb = palette[Math.floor(Math.random() * palette.length)];
+    this.beatRipples.push({
+      bornMs: performance.now(),
+      originWorld: { x: originWorld.x, y: originWorld.y },
+      strength: Math.max(0.35, Math.min(1.2, strength)),
+      rgb,
+    });
+    if (this.beatRipples.length > 10) {
+      this.beatRipples.shift();
+    }
+  }
+
+  public clearBeatRipples(): void {
+    this.beatRipples = [];
+  }
+
+  /** Trigger a brief smooth dark-space fade-in when switching orbits */
+  public triggerTransitionFade(): void {
+    this.transitionStartMs = performance.now();
+  }
+
   /** Convert world coordinates (y-up) to canvas CSS pixels (y-down) */
   public worldToScreen(wx: number, wy: number): Vec2 {
     return {
@@ -334,11 +373,11 @@ export class SpaceRenderer {
   }
 
   /** Visual rendered star core radius in CSS pixels (strictly proportional to m^(1/3)) */
-  public getStarVisualRadiusPx(body: BodyState): number {
+  public getStarVisualRadiusPx(body: BodyState, sizeScale = this.currentStarSizeScale): number {
     const cbrtM = Math.cbrt(Math.max(body.mass, 0.05));
     const physicalPx = body.radius * this.camera.scale;
     // Ensure clear visibility at wide zoom while matching physical radius 1:1 when zoomed in
-    const minVisualPx = Math.max(4.5, Math.min(19, 5.8 * cbrtM));
+    const minVisualPx = Math.max(3.5, Math.min(26, 5.8 * cbrtM * sizeScale));
     return Math.max(physicalPx, minVisualPx);
   }
 
@@ -466,16 +505,18 @@ export class SpaceRenderer {
     telemetry: Telemetry,
     endState: EndState,
     options: RenderOptions,
-    interaction: InteractionOverlay
+    interaction: InteractionOverlay,
+    audio?: AudioFeatures
   ): void {
     const ctx = this.ctx;
     const nowMs = performance.now();
+    this.currentStarSizeScale = options.starSizeScale;
 
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
-    // 1. Deep-space background gradient
-    this.drawBackground(ctx, nowMs);
+    // 1. Deep-space background gradient & audio-shimmered starfield
+    this.drawBackground(ctx, nowMs, audio);
 
     // 2. Subtle adaptive Cartesian coordinate grid
     if (options.showGrid) {
@@ -487,9 +528,14 @@ export class SpaceRenderer {
       this.drawEscapeHorizon(ctx, telemetry.barycenter);
     }
 
-    // 4. Orbital trails (Body-colored or Velocity-colored)
+    // 3b. Subtle audio-reactive gravitational wave ripples on beat hits
+    if (this.beatRipples.length > 0) {
+      this.drawBeatRipples(ctx, nowMs);
+    }
+
+    // 4. Orbital trails (Body-colored or Velocity-colored, softly breathing with music mids)
     if (options.trailLength > 0) {
-      this.drawTrails(ctx, bodies, options.trailLength, options.trailColorMode);
+      this.drawTrails(ctx, bodies, options.trailLength, options.trailColorMode, audio);
     }
 
     // 5. End-state escape highlights (surviving binary halo + escaped trajectory beacon)
@@ -508,7 +554,7 @@ export class SpaceRenderer {
     }
 
     // 8. Glowing mass-scaled stars
-    this.drawStars(ctx, bodies, interaction, endState, nowMs);
+    this.drawStars(ctx, bodies, interaction, endState, options, nowMs, audio);
 
     // 9. Collision shockwave ring animation
     if (endState?.type === 'collision') {
@@ -520,10 +566,26 @@ export class SpaceRenderer {
       this.drawDragReadout(ctx, bodies, interaction.dragging);
     }
 
+    // 11. Subtle dark-space crossfade veil on orbit transition
+    if (this.transitionStartMs !== null) {
+      const dt = (nowMs - this.transitionStartMs) * 0.001;
+      if (dt < 0.48) {
+        const veilAlpha = Math.pow(1 - dt / 0.48, 2) * 0.72;
+        ctx.fillStyle = `rgba(3, 6, 15, ${veilAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, this.width, this.height);
+      } else {
+        this.transitionStartMs = null;
+      }
+    }
+
     ctx.restore();
   }
 
-  private drawBackground(ctx: CanvasRenderingContext2D, nowMs: number): void {
+  private drawBackground(
+    ctx: CanvasRenderingContext2D,
+    nowMs: number,
+    audio?: AudioFeatures
+  ): void {
     const cx = this.width * 0.5;
     const cy = this.height * 0.5;
     const maxR = Math.hypot(cx, cy);
@@ -535,8 +597,20 @@ export class SpaceRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Subtle parallax twinkling starfield
+    // Subtle atmospheric nebula pulse behind the barycenter when music is active
+    if (audio?.active && (audio.bass > 0.03 || audio.beat > 0.03)) {
+      const nebAlpha = Math.min(0.16, audio.bass * 0.1 + audio.beat * 0.07);
+      const nebGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxR * 0.65);
+      nebGrad.addColorStop(0, `rgba(56, 189, 248, ${nebAlpha.toFixed(3)})`);
+      nebGrad.addColorStop(0.45, `rgba(139, 92, 246, ${(nebAlpha * 0.45).toFixed(3)})`);
+      nebGrad.addColorStop(1, 'rgba(3, 6, 15, 0)');
+      ctx.fillStyle = nebGrad;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
+
+    // Subtle parallax twinkling starfield (shimmers gently with treble when music is active)
     const tSec = nowMs * 0.001;
+    const trebleBoost = audio?.active ? 1 + audio.treble * 1.15 : 1;
     const pxShift = ((-this.camera.x * 6) % this.width + this.width) % this.width;
     const pyShift = ((this.camera.y * 6) % this.height + this.height) % this.height;
 
@@ -545,13 +619,39 @@ export class SpaceRenderer {
       const sx = (s.nx * this.width + pxShift) % this.width;
       const sy = (s.ny * this.height + pyShift) % this.height;
       const twinkle = 0.72 + 0.28 * Math.sin(tSec * s.twinkleSpeed + s.twinklePhase);
-      ctx.globalAlpha = s.alpha * twinkle;
+      ctx.globalAlpha = Math.min(0.95, s.alpha * twinkle * trebleBoost);
       ctx.fillStyle = s.tint;
       ctx.beginPath();
-      ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+      ctx.arc(sx, sy, s.size * (audio?.active ? 1 + audio.treble * 0.35 : 1), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  private drawBeatRipples(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    ctx.save();
+    const duration = 1.35;
+    const maxRadius = Math.min(this.width, this.height) * 0.46;
+
+    for (let i = this.beatRipples.length - 1; i >= 0; i--) {
+      const rip = this.beatRipples[i];
+      const t = (nowMs - rip.bornMs) * 0.001 / duration;
+      if (t >= 1) {
+        this.beatRipples.splice(i, 1);
+        continue;
+      }
+      const p = this.worldToScreen(rip.originWorld.x, rip.originWorld.y);
+      const eased = 1 - Math.pow(1 - t, 2.6);
+      const r = 16 + eased * maxRadius * rip.strength;
+      const alpha = Math.pow(1 - t, 1.8) * 0.26 * rip.strength;
+      ctx.strokeStyle = `rgba(${rip.rgb}, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.8, 2.2 * (1 - t * 0.6));
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   private drawCoordinateGrid(ctx: CanvasRenderingContext2D): void {
@@ -656,9 +756,12 @@ export class SpaceRenderer {
     ctx: CanvasRenderingContext2D,
     bodies: readonly BodyState[],
     trailLength: number,
-    mode: TrailColorMode
+    mode: TrailColorMode,
+    audio?: AudioFeatures
   ): void {
     const BUCKETS = 28;
+    const widthBoost = audio?.active ? 1 + audio.mid * 0.55 + audio.beat * 0.35 : 1;
+    const alphaBoost = audio?.active ? 1 + audio.mid * 0.14 : 1;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -683,8 +786,8 @@ export class SpaceRenderer {
         for (let startSeg = 0; startSeg < segsTotal; startSeg += stepPerBucket) {
           const endSeg = Math.min(segsTotal, startSeg + stepPerBucket);
           const frac = (startSeg + endSeg) / (2 * segsTotal); // 0 = tail, 1 = head
-          const alpha = 0.03 + Math.pow(frac, 1.7) * 0.86;
-          const lineW = 0.8 + frac * 1.9;
+          const alpha = Math.min(0.98, (0.03 + Math.pow(frac, 1.7) * 0.86) * alphaBoost);
+          const lineW = (0.8 + frac * 1.9) * widthBoost;
 
           ctx.strokeStyle = `rgba(${br}, ${bg}, ${bb}, ${alpha.toFixed(3)})`;
           ctx.lineWidth = lineW;
@@ -716,9 +819,9 @@ export class SpaceRenderer {
           const normSpeed = Math.min(1, buf.speeds[midIdx] / vRef);
           const [vr, vg, vb] = velocityColorRgb(normSpeed);
 
-          const alpha = 0.04 + Math.pow(frac, 1.55) * 0.88;
+          const alpha = Math.min(0.98, (0.04 + Math.pow(frac, 1.55) * 0.88) * alphaBoost);
           ctx.strokeStyle = `rgba(${vr}, ${vg}, ${vb}, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = 0.9 + frac * 1.9;
+          ctx.lineWidth = (0.9 + frac * 1.9) * widthBoost;
           ctx.beginPath();
 
           const idx0 = (startRing + startSeg) % MAX_TRAIL_CAPACITY;
@@ -868,14 +971,19 @@ export class SpaceRenderer {
     bodies: readonly BodyState[],
     interaction: InteractionOverlay,
     endState: EndState,
-    nowMs: number
+    options: RenderOptions,
+    nowMs: number,
+    audio?: AudioFeatures
   ): void {
     ctx.save();
+
+    const audioPulse = audio?.active ? 1 + audio.bass * 0.48 + audio.beat * 0.42 : 1;
+    const corePulse = audio?.active ? 1 + audio.bass * 0.14 + audio.beat * 0.12 : 1;
 
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];
       const pos = this.worldToScreen(b.x, b.y);
-      const rCore = this.getStarVisualRadiusPx(b);
+      const rCore = this.getStarVisualRadiusPx(b, options.starSizeScale) * corePulse;
       const [cr, cg, cb] = hexToRgb(b.color);
 
       const isHovered =
@@ -886,8 +994,12 @@ export class SpaceRenderer {
         endState?.type === 'collision' &&
         (endState.pair[0] === i || endState.pair[1] === i);
 
-      // Outer atmospheric corona glow (scales gently with mass)
-      const glowRadius = rCore * (3.1 + Math.min(1.6, Math.cbrt(b.mass) * 0.45));
+      // Outer atmospheric corona glow (scales gently with mass, glowIntensity & bass beats)
+      const glowRadius =
+        rCore *
+        (3.1 + Math.min(1.6, Math.cbrt(b.mass) * 0.45)) *
+        options.glowIntensity *
+        audioPulse;
       const corona = ctx.createRadialGradient(
         pos.x,
         pos.y,
@@ -897,8 +1009,8 @@ export class SpaceRenderer {
         glowRadius
       );
       corona.addColorStop(0, `rgba(255, 255, 255, 0.95)`);
-      corona.addColorStop(0.24, `rgba(${cr}, ${cg}, ${cb}, 0.72)`);
-      corona.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, 0.22)`);
+      corona.addColorStop(0.24, `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.95, 0.72 * Math.sqrt(options.glowIntensity)).toFixed(2)})`);
+      corona.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.45, 0.22 * options.glowIntensity).toFixed(2)})`);
       corona.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
 
       ctx.fillStyle = corona;
@@ -906,11 +1018,14 @@ export class SpaceRenderer {
       ctx.arc(pos.x, pos.y, glowRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle diffraction spikes for heavier stars (m >= 4)
-      if (b.mass >= 4) {
-        const spikeLen = rCore * (2.1 + Math.min(1.4, Math.log10(b.mass) * 0.9));
+      // Subtle diffraction spikes for heavier stars (m >= 4) or intense beats
+      if (b.mass >= 4 || (audio?.active && audio.beat > 0.35)) {
+        const spikeFactor = b.mass >= 4
+          ? 2.1 + Math.min(1.4, Math.log10(b.mass) * 0.9)
+          : 1.6 + (audio?.beat ?? 0) * 1.4;
+        const spikeLen = rCore * spikeFactor * options.glowIntensity;
         ctx.save();
-        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.35)`;
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.65, 0.35 * audioPulse).toFixed(2)})`;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(pos.x - spikeLen, pos.y);

@@ -214,6 +214,9 @@ export class PhysicsEngine {
   private radii = new Float64Array(3);
 
   // Adaptive integrator configuration (ultra-high precision for <1e-9 energy drift)
+  private baseGravity = G;
+  private effectiveGravityMult = 1.0;
+  private grooveConfinement = false;
   private rtol = 1e-12;
   private atol = 1e-13;
   private h = 0.002;
@@ -256,6 +259,75 @@ export class PhysicsEngine {
       this.radii[i] = computeStarRadius(this.bodies[i].mass, this.radiusScale);
       this.bodies[i].radius = this.radii[i];
     }
+  }
+
+  public getGravity(): number {
+    return this.baseGravity;
+  }
+
+  public setGravity(g: number, resetEnergyBaseline = true): void {
+    this.baseGravity = Math.max(0.1, Math.min(5.0, g));
+    if (resetEnergyBaseline) {
+      this.initialEnergy = this.computeEnergies().total;
+    }
+  }
+
+  /**
+   * Temporary musical modulation multiplier for Gravity Groove mode.
+   * Set to 1.0 (default) for exact unperturbed Newtonian gravity.
+   */
+  public setAudioGravityModulation(multiplier: number, confine = false): void {
+    this.effectiveGravityMult = Math.max(0.45, Math.min(2.2, multiplier));
+    this.grooveConfinement = confine;
+  }
+
+  /**
+   * Apply a gentle, strictly zero-net-momentum harmonic beat impulse about the
+   * system barycenter (used only in optional Gravity Groove audio mode).
+   */
+  public applyAudioBeatPulse(strength: number): void {
+    if (strength <= 1e-5 || this.endState !== null) return;
+    const m = this.masses;
+    const y = this.y;
+    const totalMass = m[0] + m[1] + m[2];
+    if (totalMass <= 0) return;
+
+    const rcmx = (m[0] * y[0] + m[1] * y[2] + m[2] * y[4]) / totalMass;
+    const rcmy = (m[0] * y[1] + m[1] * y[3] + m[2] * y[5]) / totalMass;
+
+    // Gentle alternating radial/tangential breathing impulse that preserves V_cm = 0
+    let dPx = 0;
+    let dPy = 0;
+    const dvxArr = [0, 0, 0];
+    const dvyArr = [0, 0, 0];
+
+    for (let i = 0; i < 3; i++) {
+      const rx = y[2 * i] - rcmx;
+      const ry = y[2 * i + 1] - rcmy;
+      const r = Math.hypot(rx, ry);
+      if (r < 0.08) continue;
+      // Slight inward/tangential swirl keeps bodies energetic without ejecting them
+      const ux = rx / r;
+      const uy = ry / r;
+      const tx = -uy;
+      const ty = ux;
+      const radialSign = r > 3.2 ? -0.55 : 0.35;
+      const dvx = (tx * 0.45 + ux * radialSign) * strength;
+      const dvy = (ty * 0.45 + uy * radialSign) * strength;
+      dvxArr[i] = dvx;
+      dvyArr[i] = dvy;
+      dPx += m[i] * dvx;
+      dPy += m[i] * dvy;
+    }
+
+    // Subtract residual momentum so net linear momentum change is identically zero
+    const corrX = dPx / totalMass;
+    const corrY = dPy / totalMass;
+    for (let i = 0; i < 3; i++) {
+      y[6 + 2 * i] += dvxArr[i] - corrX;
+      y[6 + 2 * i + 1] += dvyArr[i] - corrY;
+    }
+    this.unpackState();
   }
 
   /** Replace the full 3-body state, reset t=0, and record baseline E0 */
@@ -392,12 +464,14 @@ export class PhysicsEngine {
     const x2 = state[4];
     const y2 = state[5];
 
+    const gEff = this.baseGravity * this.effectiveGravityMult;
+
     // Pair (0, 1)
     {
       const dx = x1 - x0;
       const dy = y1 - y0;
       const r2 = Math.max(dx * dx + dy * dy, 1e-30);
-      const invR3 = G / (r2 * Math.sqrt(r2));
+      const invR3 = gEff / (r2 * Math.sqrt(r2));
       const f0 = m1 * invR3;
       const f1 = m0 * invR3;
       ax0 += dx * f0;
@@ -411,7 +485,7 @@ export class PhysicsEngine {
       const dx = x2 - x0;
       const dy = y2 - y0;
       const r2 = Math.max(dx * dx + dy * dy, 1e-30);
-      const invR3 = G / (r2 * Math.sqrt(r2));
+      const invR3 = gEff / (r2 * Math.sqrt(r2));
       const f0 = m2 * invR3;
       const f2 = m0 * invR3;
       ax0 += dx * f0;
@@ -425,13 +499,42 @@ export class PhysicsEngine {
       const dx = x2 - x1;
       const dy = y2 - y1;
       const r2 = Math.max(dx * dx + dy * dy, 1e-30);
-      const invR3 = G / (r2 * Math.sqrt(r2));
+      const invR3 = gEff / (r2 * Math.sqrt(r2));
       const f1 = m2 * invR3;
       const f2 = m1 * invR3;
       ax1 += dx * f1;
       ay1 += dy * f1;
       ax2 -= dx * f2;
       ay2 -= dy * f2;
+    }
+
+    // Optional soft harmonic containment halo (active ONLY in Gravity Groove audio mode)
+    if (this.grooveConfinement) {
+      const mTot = m0 + m1 + m2;
+      if (mTot > 0) {
+        const cmx = (m0 * x0 + m1 * x1 + m2 * x2) / mTot;
+        const cmy = (m0 * y0 + m1 * y1 + m2 * y2) / mTot;
+        const softRadius = 7.5;
+        const kSpring = 0.08;
+        const applyHalo = (x: number, y: number): [number, number] => {
+          const rx = x - cmx;
+          const ry = y - cmy;
+          const r = Math.hypot(rx, ry);
+          if (r <= softRadius) return [0, 0];
+          const excess = r - softRadius;
+          const mag = -(kSpring * excess * excess) / r;
+          return [rx * mag, ry * mag];
+        };
+        const [h0x, h0y] = applyHalo(x0, y0);
+        const [h1x, h1y] = applyHalo(x1, y1);
+        const [h2x, h2y] = applyHalo(x2, y2);
+        ax0 += h0x;
+        ay0 += h0y;
+        ax1 += h1x;
+        ay1 += h1y;
+        ax2 += h2x;
+        ay2 += h2y;
+      }
     }
 
     out[6] = ax0;
@@ -743,7 +846,7 @@ export class PhysicsEngine {
       const vRelY = y[6 + 2 * i + 1] - pairVy;
       const vRelSq = vRelX * vRelX + vRelY * vRelY;
 
-      const specificEnergy = 0.5 * vRelSq - (G * mPair) / rRel;
+      const specificEnergy = 0.5 * vRelSq - (this.baseGravity * mPair) / rRel;
       if (specificEnergy > 0) {
         // Compute surviving binary pair orbital state
         const bdx = y[2 * k] - y[2 * j];
@@ -752,7 +855,8 @@ export class PhysicsEngine {
         const bdvx = y[6 + 2 * k] - y[6 + 2 * j];
         const bdvy = y[6 + 2 * k + 1] - y[6 + 2 * j + 1];
         const binaryEnergy =
-          0.5 * (bdvx * bdvx + bdvy * bdvy) - (G * mPair) / Math.max(bSep, 1e-12);
+          0.5 * (bdvx * bdvx + bdvy * bdvy) -
+          (this.baseGravity * mPair) / Math.max(bSep, 1e-12);
 
         const binaryIndices: [number, number] = j < k ? [j, k] : [k, j];
 
@@ -793,11 +897,12 @@ export class PhysicsEngine {
 
     let potential = 0;
     let minSep = Infinity;
+    const gCurr = this.baseGravity * this.effectiveGravityMult;
     for (let i = 0; i < 3; i++) {
       for (let j = i + 1; j < 3; j++) {
         const d = Math.hypot(y[2 * j] - y[2 * i], y[2 * j + 1] - y[2 * i + 1]);
         if (d < minSep) minSep = d;
-        potential -= (G * m[i] * m[j]) / Math.max(d, 1e-15);
+        potential -= (gCurr * m[i] * m[j]) / Math.max(d, 1e-15);
       }
     }
 

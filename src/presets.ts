@@ -1,6 +1,10 @@
 /**
  * Exact Mathematical Three-Body Presets & Chaotic Trisolaris Generator
  *
+ * Includes 11 verified Eternal / Screensaver-safe choreographies (Chenciner–
+ * Montgomery 2000, Šuvakov–Dmitrašinović 2013, Circumbinary, Trojan L4,
+ * Hierarchical & Counter-Spin) plus classic Chaotic & Slingshot lab setups.
+ *
  * All coordinates and velocities are defined in dimensionless gravitational
  * units (G = 1) with zero net linear momentum and barycenter centered at (0, 0).
  */
@@ -15,7 +19,7 @@ import {
 
 export const STAR_PALETTE = [
   { name: 'Alpha', symbol: 'α', color: '#38bdf8' }, // Electric Cyan-Blue
-  { name: 'Beta', symbol: 'β', color: '#fbbf24' },  // Stellar Gold
+  { name: 'Beta', symbol: 'β', color: '#fbbf24' }, // Stellar Gold
   { name: 'Gamma', symbol: 'γ', color: '#fb7185' }, // Solar Rose
 ] as const;
 
@@ -23,7 +27,9 @@ export interface PresetDefinition {
   id: string;
   name: string;
   shortName: string;
-  category: 'Periodic' | 'Chaotic' | 'Hierarchical' | 'Unstable';
+  category: 'Periodic' | 'Eternal' | 'Hierarchical' | 'Chaotic' | 'Unstable';
+  /** True for long-lived screensaver-safe orbits that loop cleanly without ejecting */
+  eternal: boolean;
   description: string;
   recommendedSpeed: number;
   recommendedZoom: number; // world units visible across the shorter viewport half-extent
@@ -54,10 +60,20 @@ function makeBody(
   };
 }
 
-/**
- * 1. Figure-8 Choreography (Chenciner & Montgomery, 2000; Moore, 1993)
- * Exact equal-mass periodic choreography with period T ≈ 6.32591398.
- */
+/** Helper for Šuvakov–Dmitrašinović (2013) equal-mass Euler-collinear periodic orbits */
+function makeCollinearChoreography(vx: number, vy: number): BodySnapshot[] {
+  return [
+    makeBody(0, 1.0, -1.0, 0.0, vx, vy),
+    makeBody(1, 1.0, 1.0, 0.0, vx, vy),
+    makeBody(2, 1.0, 0.0, 0.0, -2 * vx, -2 * vy),
+  ];
+}
+
+// ============================================================================
+// ETERNAL & PERIODIC CHOREOGRAPHIES (Screensaver-Safe)
+// ============================================================================
+
+/** 1. Figure-8 Choreography (Chenciner & Montgomery, 2000; Moore, 1993) */
 function createFigureEight(): BodySnapshot[] {
   const vx3 = -0.93240737;
   const vy3 = -0.86473146;
@@ -68,56 +84,88 @@ function createFigureEight(): BodySnapshot[] {
   ];
 }
 
-/**
- * 2. Pythagorean 3-4-5 Free-Fall (Burrau's Problem, 1913; Szebehely & Peters, 1967)
- * Masses [3, 4, 5] placed at rest at (1, 3), (-2, -1), (1, -1).
- * Barycenter is identically (0, 0). Famous for dramatic close encounters ending
- * in hyperbolic ejection of the lightest star (m = 3) and a recoiling (4, 5) binary.
- */
-function createPythagoreanBurrau(): BodySnapshot[] {
-  return [
-    makeBody(0, 3.0, 1.0, 3.0, 0.0, 0.0),
-    makeBody(1, 4.0, -2.0, -1.0, 0.0, 0.0),
-    makeBody(2, 5.0, 1.0, -1.0, 0.0, 0.0),
-  ];
+/** 2. Moth I (Šuvakov & Dmitrašinović, 2013 — Class I.A.4) */
+function createMothOne(): BodySnapshot[] {
+  return makeCollinearChoreography(0.4644451728, 0.3960599734);
 }
 
-/**
- * 3. Heavy Binary + Light Rogue (Dramatic Unequal-Mass Slingshot)
- * Two massive stars orbit in a tight binary while a light rogue star dives
- * into the binary's gravitational well, triggering violent multi-pass slingshots
- * and ultimate hyperbolic ejection.
- */
-function createHeavyBinaryRogue(): BodySnapshot[] {
-  const m1 = 14.0;
-  const m2 = 10.0;
-  const mBin = m1 + m2;
-  const sep = 2.4;
+/** 3. Butterfly I (Šuvakov & Dmitrašinović, 2013 — Class I.A.1) */
+function createButterflyOne(): BodySnapshot[] {
+  return makeCollinearChoreography(0.306892758965492, 0.125506782829762);
+}
 
-  // Binary circular orbital speed about binary CM
-  const vOrb = Math.sqrt((G * mBin) / sep);
+/** 4. Dragonfly (Šuvakov & Dmitrašinović, 2013 — Class I.B.3) */
+function createDragonfly(): BodySnapshot[] {
+  return makeCollinearChoreography(0.08058429, 0.5888360899);
+}
+
+/** 5. Bumblebee (Šuvakov & Dmitrašinović, 2013 — Class I.A.3) */
+function createBumblebee(): BodySnapshot[] {
+  return makeCollinearChoreography(0.1842785066, 0.5871881952);
+}
+
+/** 6. Yarn Knot (Šuvakov & Dmitrašinović, 2013 — Class II.B.1) */
+function createYarnKnot(): BodySnapshot[] {
+  return makeCollinearChoreography(0.5590642471, 0.3491915586);
+}
+
+/** 7. Yin-Yang I (Šuvakov & Dmitrašinović, 2013 — Class II.C.2a) */
+function createYinYang(): BodySnapshot[] {
+  return makeCollinearChoreography(0.5139380549, 0.3047360038);
+}
+
+/** 8. Circumbinary "Tatooine" (Twin suns waltzing inside a planet's outer ring) */
+function createCircumbinaryTatooine(): BodySnapshot[] {
+  const m1 = 10.0;
+  const m2 = 9.0;
+  const mBin = m1 + m2;
+  const sep = 1.4;
+  const vBin = Math.sqrt((G * mBin) / sep);
   const r1 = (m2 / mBin) * sep;
   const r2 = (m1 / mBin) * sep;
 
-  // Slightly eccentric (0.92 * vOrb) for dynamic resonant energy exchange
-  const v1 = 0.92 * (m2 / mBin) * vOrb;
-  const v2 = 0.92 * (m1 / mBin) * vOrb;
+  const rPlanet = 5.4;
+  const mPlanet = 0.4;
+  const vPlanet = Math.sqrt((G * (mBin + mPlanet)) / rPlanet);
 
   const bodies: BodySnapshot[] = [
-    makeBody(0, m1, -r1, 0.0, 0.0, -v1),
-    makeBody(1, m2, r2, 0.0, 0.0, v2),
-    // Light rogue star plunging toward the binary core (3 slingshots -> hyperbolic escape)
-    makeBody(2, 0.7, 5.4, 3.2, -1.5, -0.7),
+    makeBody(0, m1, -r1, 0.0, 0.0, -(m2 / mBin) * vBin),
+    makeBody(1, m2, r2, 0.0, 0.0, (m1 / mBin) * vBin),
+    makeBody(2, mPlanet, rPlanet, 0.0, 0.0, vPlanet),
   ];
-
   return zeroNetMomentum(bodies, true);
 }
 
-/**
- * 4. Hierarchical Sun–Planet–Moon
- * Massive host star (m = 28), Jovian planet (m = 1.6), and tightly bound moon
- * (m = 0.12) well inside the planet's Hill sphere — crisp hierarchical orbits.
- */
+/** 9. Trojan L4 Lagrange (Exact Gascheau-stable equilateral triad) */
+function createTrojanLagrange(): BodySnapshot[] {
+  const m1 = 25.0;
+  const m2 = 0.5;
+  const m3 = 0.08;
+  const side = 4.0;
+  const totalM = m1 + m2 + m3;
+  const omega = Math.sqrt((G * totalM) / (side * side * side));
+
+  const rawPos = [
+    { x: 0, y: 0 },
+    { x: side, y: 0 },
+    { x: side * 0.5, y: (side * Math.sqrt(3)) / 2 },
+  ];
+  const masses = [m1, m2, m3];
+
+  const cmx =
+    (m1 * rawPos[0].x + m2 * rawPos[1].x + m3 * rawPos[2].x) / totalM;
+  const cmy =
+    (m1 * rawPos[0].y + m2 * rawPos[1].y + m3 * rawPos[2].y) / totalM;
+
+  return [0, 1, 2].map((i) => {
+    const idx = i as 0 | 1 | 2;
+    const rx = rawPos[i].x - cmx;
+    const ry = rawPos[i].y - cmy;
+    return makeBody(idx, masses[i], rx, ry, -omega * ry, omega * rx);
+  });
+}
+
+/** 10. Hierarchical Sun–Planet–Moon (Stable Hill-sphere epicycles) */
 function createSunPlanetMoon(): BodySnapshot[] {
   const mSun = 28.0;
   const mPlanet = 1.6;
@@ -126,7 +174,6 @@ function createSunPlanetMoon(): BodySnapshot[] {
   const rPlanet = 4.6;
   const vPlanet = Math.sqrt((G * (mSun + mPlanet)) / rPlanet);
 
-  // Hill radius r_H = rPlanet * (mPlanet / (3 * mSun))^(1/3) ≈ 1.23 -> choose rMoon = 0.44
   const rMoon = 0.44;
   const vMoonRel = Math.sqrt((G * (mPlanet + mMoon)) / rMoon);
 
@@ -135,19 +182,66 @@ function createSunPlanetMoon(): BodySnapshot[] {
     makeBody(1, mPlanet, rPlanet, 0.0, 0.0, vPlanet),
     makeBody(2, mMoon, rPlanet + rMoon, 0.0, 0.0, vPlanet + vMoonRel),
   ];
-
   return zeroNetMomentum(bodies, true);
 }
 
-/**
- * 5. Lagrange Rotating Triangle (Equal Masses on the Verge of Instability)
- * Exact Lagrange equilateral solution with a tiny 0.05% perturbation so the
- * triad holds razor-sharp symmetry for several revolutions before erupting
- * into full chaotic three-body dynamics (Gascheau instability).
- */
+/** 11. Counter-Spin Dual Planets (Opposite-orbiting twin planetary rings) */
+function createCounterSpinDual(): BodySnapshot[] {
+  const mSun = 28.0;
+  const mInner = 0.5;
+  const mOuter = 0.5;
+  const rInner = 2.1;
+  const rOuter = 4.4;
+  const vInner = Math.sqrt((G * (mSun + mInner)) / rInner);
+  const vOuter = -Math.sqrt((G * (mSun + mInner + mOuter)) / rOuter);
+
+  const bodies: BodySnapshot[] = [
+    makeBody(0, mSun, 0.0, 0.0, 0.0, 0.0),
+    makeBody(1, mInner, rInner, 0.0, 0.0, vInner),
+    makeBody(2, mOuter, rOuter, 0.0, 0.0, vOuter),
+  ];
+  return zeroNetMomentum(bodies, true);
+}
+
+// ============================================================================
+// CHAOTIC & SLINGSHOT LAB PRESETS (Ejections & Collisions)
+// ============================================================================
+
+/** 12. Pythagorean 3-4-5 Free-Fall (Burrau's Problem, 1913) */
+function createPythagoreanBurrau(): BodySnapshot[] {
+  return [
+    makeBody(0, 3.0, 1.0, 3.0, 0.0, 0.0),
+    makeBody(1, 4.0, -2.0, -1.0, 0.0, 0.0),
+    makeBody(2, 5.0, 1.0, -1.0, 0.0, 0.0),
+  ];
+}
+
+/** 13. Heavy Binary + Light Rogue (Dramatic Unequal-Mass Slingshots) */
+function createHeavyBinaryRogue(): BodySnapshot[] {
+  const m1 = 14.0;
+  const m2 = 10.0;
+  const mBin = m1 + m2;
+  const sep = 2.4;
+
+  const vOrb = Math.sqrt((G * mBin) / sep);
+  const r1 = (m2 / mBin) * sep;
+  const r2 = (m1 / mBin) * sep;
+
+  const v1 = 0.92 * (m2 / mBin) * vOrb;
+  const v2 = 0.92 * (m1 / mBin) * vOrb;
+
+  const bodies: BodySnapshot[] = [
+    makeBody(0, m1, -r1, 0.0, 0.0, -v1),
+    makeBody(1, m2, r2, 0.0, 0.0, v2),
+    makeBody(2, 0.7, 5.4, 3.2, -1.5, -0.7),
+  ];
+  return zeroNetMomentum(bodies, true);
+}
+
+/** 14. Lagrange Rotating Triangle (Equal Masses on the Verge of Instability) */
 function createLagrangeTriangle(): BodySnapshot[] {
   const m = 2.0;
-  const R = 1.65; // circumradius
+  const R = 1.65;
   const side = Math.sqrt(3) * R;
   const v = Math.sqrt((G * m) / side);
 
@@ -157,18 +251,11 @@ function createLagrangeTriangle(): BodySnapshot[] {
     const angle = Math.PI / 2 + (i * 2 * Math.PI) / 3;
     const x = R * Math.cos(angle);
     const y = R * Math.sin(angle);
-    // Counter-clockwise tangential velocity
     let vx = -v * Math.sin(angle);
-    let vy = v * Math.cos(angle);
-
-    // Subtle symmetry-breaking seed (~0.4%) right on the unstable manifold
-    if (i === 0) {
-      vx += 0.004;
-    }
-
+    const vy = v * Math.cos(angle);
+    if (i === 0) vx += 0.004;
     bodies.push(makeBody(idx, m, x, y, vx, vy));
   }
-
   return zeroNetMomentum(bodies, true);
 }
 
@@ -179,18 +266,19 @@ function createLagrangeTriangle(): BodySnapshot[] {
  * net momentum and barycenter pinned to (0, 0).
  */
 export function generateChaoticTrisolaris(): BodySnapshot[] {
-  // Log-uniform random masses between 0.6 and 12.0 for diverse unequal-mass chaos
   const masses = [0, 1, 2].map(() => {
-    const raw = Math.exp(Math.log(0.6) + Math.random() * (Math.log(12.0) - Math.log(0.6)));
+    const raw = Math.exp(
+      Math.log(0.6) + Math.random() * (Math.log(12.0) - Math.log(0.6))
+    );
     return Math.round(raw * 10) / 10;
   });
 
-  // Sample well-separated positions around three angular sectors so they don't spawn touching
   const baseAngle = Math.random() * Math.PI * 2;
   const positions: Array<{ x: number; y: number }> = [];
 
   for (let i = 0; i < 3; i++) {
-    const sector = baseAngle + (i * 2 * Math.PI) / 3 + (Math.random() - 0.5) * 1.1;
+    const sector =
+      baseAngle + (i * 2 * Math.PI) / 3 + (Math.random() - 0.5) * 1.1;
     const radius = 1.4 + Math.random() * 2.4;
     positions.push({
       x: radius * Math.cos(sector),
@@ -198,7 +286,6 @@ export function generateChaoticTrisolaris(): BodySnapshot[] {
     });
   }
 
-  // Ensure minimum pairwise initial separation >= 1.2
   for (let attempt = 0; attempt < 20; attempt++) {
     let ok = true;
     for (let i = 0; i < 3; i++) {
@@ -217,7 +304,6 @@ export function generateChaoticTrisolaris(): BodySnapshot[] {
     if (ok) break;
   }
 
-  // Compute gravitational potential energy |U|
   let absU = 0;
   for (let i = 0; i < 3; i++) {
     for (let j = i + 1; j < 3; j++) {
@@ -229,7 +315,6 @@ export function generateChaoticTrisolaris(): BodySnapshot[] {
     }
   }
 
-  // Generate random velocity directions with slight swirling bias for rich choreography
   const swirlSign = Math.random() < 0.5 ? 1 : -1;
   const bodies: BodySnapshot[] = [0, 1, 2].map((i) => {
     const idx = i as 0 | 1 | 2;
@@ -244,15 +329,14 @@ export function generateChaoticTrisolaris(): BodySnapshot[] {
     return makeBody(idx, masses[i], px, py, vx, vy);
   });
 
-  // Zero momentum & center positions first
   zeroNetMomentum(bodies, true);
 
-  // Rescale velocities to hit a bound virial ratio T / |U| ∈ [0.22, 0.52]
   let currentT = 0;
   for (let i = 0; i < 3; i++) {
-    currentT += 0.5 * bodies[i].mass * (bodies[i].vx ** 2 + bodies[i].vy ** 2);
+    currentT +=
+      0.5 * bodies[i].mass * (bodies[i].vx ** 2 + bodies[i].vy ** 2);
   }
-  const targetVirial = 0.22 + Math.random() * 0.30;
+  const targetVirial = 0.22 + Math.random() * 0.3;
   const targetT = targetVirial * absU;
   const scale = currentT > 1e-9 ? Math.sqrt(targetT / currentT) : 0;
 
@@ -264,10 +348,7 @@ export function generateChaoticTrisolaris(): BodySnapshot[] {
   return zeroNetMomentum(bodies, true);
 }
 
-/**
- * Clean neutral sandbox setup for the Clear button:
- * 3 equal-mass unit stars resting in a clean symmetric layout ready to drag & aim.
- */
+/** Clean neutral sandbox setup for the Clear button */
 export function createCleanSandbox(): BodySnapshot[] {
   return [
     makeBody(0, 1.0, -2.0, 0.0, 0.0, 0.35),
@@ -277,26 +358,171 @@ export function createCleanSandbox(): BodySnapshot[] {
 }
 
 export const PRESETS: readonly PresetDefinition[] = [
+  // --- Eternal & Periodic Screensaver Orbits ---
   {
     id: 'figure-8',
     name: 'Figure-8 Choreography',
     shortName: 'Figure-8',
     category: 'Periodic',
+    eternal: true,
     description:
       'Chenciner–Montgomery (2000) exact zero-angular-momentum periodic braid. Equal masses chase along a single ∞ curve indefinitely.',
     recommendedSpeed: 1.0,
-    recommendedZoom: 1.9,
-    recommendedTrailLength: 1400,
+    recommendedZoom: 1.85,
+    recommendedTrailLength: 1600,
     radiusScale: STAR_RADIUS_BASE,
     createBodies: createFigureEight,
   },
+  {
+    id: 'moth-1',
+    name: 'Moth I Choreography',
+    shortName: 'Moth I',
+    category: 'Periodic',
+    eternal: true,
+    description:
+      'Šuvakov–Dmitrašinović (2013) Class I.A periodic orbit tracing luminous sweeping moth wings across the barycenter.',
+    recommendedSpeed: 1.15,
+    recommendedZoom: 1.9,
+    recommendedTrailLength: 2200,
+    radiusScale: COMPACT_RADIUS_BASE,
+    createBodies: createMothOne,
+  },
+  {
+    id: 'butterfly-1',
+    name: 'Butterfly I Choreography',
+    shortName: 'Butterfly I',
+    category: 'Periodic',
+    eternal: true,
+    description:
+      'Classic Šuvakov–Dmitrašinović butterfly knot—three equal stars weave symmetrical looping wings in perpetual motion.',
+    recommendedSpeed: 1.0,
+    recommendedZoom: 2.1,
+    recommendedTrailLength: 2000,
+    radiusScale: COMPACT_RADIUS_BASE,
+    createBodies: createButterflyOne,
+  },
+  {
+    id: 'dragonfly',
+    name: 'Dragonfly Choreography',
+    shortName: 'Dragonfly',
+    category: 'Periodic',
+    eternal: true,
+    description:
+      'Soaring symmetric periodic weave from Class I.B—fast central crossings flanked by graceful wide arcs.',
+    recommendedSpeed: 1.2,
+    recommendedZoom: 1.85,
+    recommendedTrailLength: 2400,
+    radiusScale: COMPACT_RADIUS_BASE,
+    createBodies: createDragonfly,
+  },
+  {
+    id: 'bumblebee',
+    name: 'Bumblebee Choreography',
+    shortName: 'Bumblebee',
+    category: 'Periodic',
+    eternal: true,
+    description:
+      'Long-period (T ≈ 63.5) intricate 3-body dance weaving dense symmetrical rosettes across space.',
+    recommendedSpeed: 1.4,
+    recommendedZoom: 1.9,
+    recommendedTrailLength: 2800,
+    radiusScale: COMPACT_RADIUS_BASE,
+    createBodies: createBumblebee,
+  },
+  {
+    id: 'yarn',
+    name: 'Cosmic Yarn Knot',
+    shortName: 'Yarn Knot',
+    category: 'Periodic',
+    eternal: true,
+    description:
+      'Class II.B periodic choreography spinning an ornate, softly tangled ball of luminous orbital threads.',
+    recommendedSpeed: 1.5,
+    recommendedZoom: 2.2,
+    recommendedTrailLength: 3200,
+    radiusScale: COMPACT_RADIUS_BASE,
+    createBodies: createYarnKnot,
+  },
+  {
+    id: 'yin-yang',
+    name: 'Yin-Yang I Braid',
+    shortName: 'Yin-Yang',
+    category: 'Periodic',
+    eternal: true,
+    description:
+      'Swirling complementary arcs where pairs briefly trade partners in a rhythmic eternal Yin-Yang symmetry.',
+    recommendedSpeed: 1.15,
+    recommendedZoom: 2.1,
+    recommendedTrailLength: 2400,
+    radiusScale: COMPACT_RADIUS_BASE,
+    createBodies: createYinYang,
+  },
+  {
+    id: 'tatooine',
+    name: 'Circumbinary "Tatooine"',
+    shortName: 'Twin Suns',
+    category: 'Eternal',
+    eternal: true,
+    description:
+      'Two glowing suns waltz in a tight central binary while an outer world traces a calm golden halo around both.',
+    recommendedSpeed: 1.0,
+    recommendedZoom: 6.4,
+    recommendedTrailLength: 2200,
+    radiusScale: STAR_RADIUS_BASE,
+    createBodies: createCircumbinaryTatooine,
+  },
+  {
+    id: 'trojan-l4',
+    name: 'Trojan L₄ Lagrange',
+    shortName: 'Trojan L₄',
+    category: 'Eternal',
+    eternal: true,
+    description:
+      'Gascheau-stable unequal-mass equilateral equilibrium—just like Jupiter and its Trojan asteroids.',
+    recommendedSpeed: 1.2,
+    recommendedZoom: 5.2,
+    recommendedTrailLength: 1800,
+    radiusScale: STAR_RADIUS_BASE,
+    createBodies: createTrojanLagrange,
+  },
+  {
+    id: 'sun-planet-moon',
+    name: 'Hierarchical Sun–Planet–Moon',
+    shortName: 'Sun–Planet–Moon',
+    category: 'Hierarchical',
+    eternal: true,
+    description:
+      'Massive star (28), planet (1.6), and tightly bound moon (0.12) inside the Hill sphere weaving delicate epicycles.',
+    recommendedSpeed: 1.0,
+    recommendedZoom: 6.2,
+    recommendedTrailLength: 2000,
+    radiusScale: STAR_RADIUS_BASE,
+    createBodies: createSunPlanetMoon,
+  },
+  {
+    id: 'counter-spin',
+    name: 'Counter-Spin Dual Planets',
+    shortName: 'Counter-Spin',
+    category: 'Eternal',
+    eternal: true,
+    description:
+      'Two worlds orbiting a heavy central sun in opposite directions—hypnotic phase alignments every pass.',
+    recommendedSpeed: 1.1,
+    recommendedZoom: 5.6,
+    recommendedTrailLength: 2200,
+    radiusScale: STAR_RADIUS_BASE,
+    createBodies: createCounterSpinDual,
+  },
+
+  // --- Chaotic & Slingshot Lab Presets ---
   {
     id: 'pythagorean',
     name: 'Pythagorean 3-4-5 Free-Fall',
     shortName: 'Burrau 3-4-5',
     category: 'Chaotic',
+    eternal: false,
     description:
-      'Burrau’s classic problem: masses 3, 4, 5 dropped from rest at a 3-4-5 triangle. Uses compact stellar scale so its famous t=15.83 near-miss resolves cleanly into hyperbolic ejection of Star α.',
+      'Burrau’s classic problem: masses 3, 4, 5 dropped from rest at a 3-4-5 triangle. Violent close slingshots end in hyperbolic ejection of Star α.',
     recommendedSpeed: 2.5,
     recommendedZoom: 5.5,
     recommendedTrailLength: 2400,
@@ -308,8 +534,9 @@ export const PRESETS: readonly PresetDefinition[] = [
     name: 'Heavy Binary + Light Rogue',
     shortName: 'Binary + Rogue',
     category: 'Chaotic',
+    eternal: false,
     description:
-      'A tight massive binary (14 & 10) intercepts an intruding rogue star (0.7), triggering three dramatic unequal-mass slingshots before violent hyperbolic ejection.',
+      'A tight massive binary (14 & 10) intercepts an intruding rogue star (0.7), triggering three dramatic unequal-mass slingshots before ejection.',
     recommendedSpeed: 1.2,
     recommendedZoom: 6.8,
     recommendedTrailLength: 2200,
@@ -317,25 +544,13 @@ export const PRESETS: readonly PresetDefinition[] = [
     createBodies: createHeavyBinaryRogue,
   },
   {
-    id: 'sun-planet-moon',
-    name: 'Hierarchical Sun–Planet–Moon',
-    shortName: 'Sun–Planet–Moon',
-    category: 'Hierarchical',
-    description:
-      'Massive star (28), planet (1.6), and tightly bound moon (0.12) inside the Hill sphere. Pause & drag the moon’s velocity vector to destabilize it.',
-    recommendedSpeed: 1.0,
-    recommendedZoom: 6.2,
-    recommendedTrailLength: 1800,
-    radiusScale: STAR_RADIUS_BASE,
-    createBodies: createSunPlanetMoon,
-  },
-  {
     id: 'lagrange-triangle',
     name: 'Lagrange Rotating Triangle',
-    shortName: 'Lagrange Triangle',
+    shortName: 'Lagrange Unstable',
     category: 'Unstable',
+    eternal: false,
     description:
-      'Equal-mass equilateral equilibrium on the razor edge of Gascheau instability—rotates symmetrically before fracturing into chaos and stellar collision.',
+      'Equal-mass equilateral equilibrium on the razor edge of Gascheau instability—rotates symmetrically before fracturing into chaos and collision.',
     recommendedSpeed: 1.8,
     recommendedZoom: 3.4,
     recommendedTrailLength: 1800,
@@ -343,3 +558,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     createBodies: createLagrangeTriangle,
   },
 ];
+
+export const ETERNAL_PRESETS: readonly PresetDefinition[] = PRESETS.filter(
+  (p) => p.eternal
+);
