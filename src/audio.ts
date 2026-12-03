@@ -10,18 +10,24 @@
  */
 
 export type AudioSourceKind = 'none' | 'tab' | 'mic' | 'file';
-export type MusicMotionMode = 'pulse' | 'groove';
+export type MusicMotionMode = 'symphony' | 'pulse' | 'groove';
 
 export interface AudioFeatures {
   active: boolean;
   source: AudioSourceKind;
   sourceLabel: string;
-  /** 0..1 smoothed sub-bass & kick energy (20 - 155 Hz) */
+  /** 0..1 smoothed sub-bass & kick energy (24 - 155 Hz) */
   bass: number;
   /** 0..1 smoothed melody & vocal energy (155 - 2200 Hz) */
   mid: number;
   /** 0..1 smoothed hi-hat & sparkle energy (2200 - 12000 Hz) */
   treble: number;
+  /** 0..1 positive attack flux per band for punchy directional impulses */
+  bassFlux: number;
+  midFlux: number;
+  trebleFlux: number;
+  /** -1..+1 relative pitch centroid within the melodic mid band (low vs high notes) */
+  midCentroid: number;
   /** 0..1 overall weighted musical energy */
   energy: number;
   /** 0..1 sharp decaying beat-onset envelope */
@@ -37,6 +43,10 @@ const IDLE_FEATURES: AudioFeatures = {
   bass: 0,
   mid: 0,
   treble: 0,
+  bassFlux: 0,
+  midFlux: 0,
+  trebleFlux: 0,
+  midCentroid: 0,
   energy: 0,
   beat: 0,
   beatTriggered: false,
@@ -89,12 +99,18 @@ export class MusicSyncEngine {
   private smoothBass = 0;
   private smoothMid = 0;
   private smoothTreble = 0;
+  private smoothBassFlux = 0;
+  private smoothMidFlux = 0;
+  private smoothTrebleFlux = 0;
+  private smoothMidCentroid = 0;
   private smoothEnergy = 0;
   private beatEnvelope = 0;
 
   private rollingBassAvg = 0.18;
   private rollingPeak = 0.45;
   private prevRawBass = 0;
+  private prevRawMid = 0;
+  private prevRawTreble = 0;
   private lastBeatMs = 0;
 
   private onEndedCallback: (() => void) | null = null;
@@ -155,11 +171,17 @@ export class MusicSyncEngine {
     this.smoothBass = 0;
     this.smoothMid = 0;
     this.smoothTreble = 0;
+    this.smoothBassFlux = 0;
+    this.smoothMidFlux = 0;
+    this.smoothTrebleFlux = 0;
+    this.smoothMidCentroid = 0;
     this.smoothEnergy = 0;
     this.beatEnvelope = 0;
     this.rollingBassAvg = 0.16;
     this.rollingPeak = 0.4;
     this.prevRawBass = 0;
+    this.prevRawMid = 0;
+    this.prevRawTreble = 0;
     this.lastBeatMs = 0;
   }
 
@@ -352,6 +374,21 @@ export class MusicSyncEngine {
     const rawTreble = bandAvg(m1, t1);
     const rawEnergy = rawBass * 0.52 + rawMid * 0.34 + rawTreble * 0.14;
 
+    // Spectral pitch centroid inside melodic mid-band (-1 = low vocals/chords, +1 = bright high melody)
+    let midWeightSum = 0;
+    let midWeightedPos = 0;
+    const midSpan = Math.max(1, m1 - b1);
+    for (let i = b1; i < m1; i++) {
+      const val = this.freqData[i];
+      if (val > 8) {
+        const logPos = Math.log1p(i - b1) / Math.log1p(midSpan);
+        midWeightSum += val;
+        midWeightedPos += val * logPos;
+      }
+    }
+    const rawCentroid =
+      midWeightSum > 30 ? (midWeightedPos / midWeightSum) * 2 - 1 : 0;
+
     // Adaptive automatic gain control so quiet and loud tracks both look rich
     const peakDecay = 1 - Math.exp(-0.22 * frameDtSec);
     if (rawEnergy > this.rollingPeak) {
@@ -380,10 +417,21 @@ export class MusicSyncEngine {
     this.smoothEnergy +=
       (normEnergy - this.smoothEnergy) *
       (normEnergy > this.smoothEnergy ? attack : release);
+    this.smoothMidCentroid +=
+      (rawCentroid - this.smoothMidCentroid) * (1 - Math.exp(-6.5 * frameDtSec));
 
-    // Bass flux beat-onset detector with 190ms cooldown
+    // Per-band positive onset flux (captures drums, vocal phrases, hi-hat hits)
     const bassFlux = Math.max(0, rawBass - this.prevRawBass);
+    const midFlux = Math.max(0, rawMid - this.prevRawMid);
+    const trebleFlux = Math.max(0, rawTreble - this.prevRawTreble);
     this.prevRawBass = rawBass;
+    this.prevRawMid = rawMid;
+    this.prevRawTreble = rawTreble;
+
+    const fluxDecay = Math.exp(-9.0 * frameDtSec);
+    this.smoothBassFlux = Math.min(1, Math.max(this.smoothBassFlux * fluxDecay, bassFlux * gain * 4.5));
+    this.smoothMidFlux = Math.min(1, Math.max(this.smoothMidFlux * fluxDecay, midFlux * gain * 5.0));
+    this.smoothTrebleFlux = Math.min(1, Math.max(this.smoothTrebleFlux * fluxDecay, trebleFlux * gain * 6.0));
 
     const avgRate = 1 - Math.exp(-1.8 * frameDtSec);
     this.rollingBassAvg += (rawBass - this.rollingBassAvg) * avgRate;
@@ -411,6 +459,10 @@ export class MusicSyncEngine {
       bass: this.smoothBass,
       mid: this.smoothMid,
       treble: this.smoothTreble,
+      bassFlux: this.smoothBassFlux,
+      midFlux: this.smoothMidFlux,
+      trebleFlux: this.smoothTrebleFlux,
+      midCentroid: this.smoothMidCentroid,
       energy: this.smoothEnergy,
       beat: this.beatEnvelope,
       beatTriggered,

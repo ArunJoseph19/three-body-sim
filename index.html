@@ -138,15 +138,41 @@
         </p>
 
         <!-- Motion Reactivity Style -->
-        <div class="inline-control-row">
-          <span class="control-sublabel">Motion Style</span>
-          <div class="segmented" id="music-mode-group">
-            <button class="seg-btn active" data-music-mode="pulse" type="button" title="Exact orbits stay eternal while orbital speed, glow, trails &amp; beat ripples flow with the music">
+        <div class="music-style-block">
+          <div class="section-header">
+            <span class="control-sublabel">Motion Style</span>
+            <span id="music-style-hint" class="micro-hint">Free 3-Star Motion</span>
+          </div>
+          <div class="segmented segmented-full" id="music-mode-group">
+            <button
+              class="seg-btn active"
+              data-music-mode="symphony"
+              type="button"
+              title="No fixed pattern: Star α moves to Bass, Star β to Melody/Pitch, Star γ to Highs/Percussion"
+            >
+              3-Band Live
+            </button>
+            <button
+              class="seg-btn"
+              data-music-mode="pulse"
+              type="button"
+              title="Keep your chosen preset orbit while tempo, glow, trails &amp; beat ripples flow with the music"
+            >
               Rhythm Pulse
             </button>
-            <button class="seg-btn" data-music-mode="groove" type="button" title="Bass bends gravitational strength G(t) and beat drops sculpt song-specific orbital shapes">
+            <button
+              class="seg-btn"
+              data-music-mode="groove"
+              type="button"
+              title="Bass bends gravity G(t) and beat drops perturb your current orbit into new paths"
+            >
               Gravity Groove
             </button>
+          </div>
+          <div id="symphony-legend" class="symphony-legend">
+            <span class="sym-chip sym-alpha"><i></i>α Bass</span>
+            <span class="sym-chip sym-beta"><i></i>β Melody</span>
+            <span class="sym-chip sym-gamma"><i></i>γ Highs</span>
           </div>
         </div>
 

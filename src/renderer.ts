@@ -506,7 +506,8 @@ export class SpaceRenderer {
     endState: EndState,
     options: RenderOptions,
     interaction: InteractionOverlay,
-    audio?: AudioFeatures
+    audio?: AudioFeatures,
+    symphonyActive = false
   ): void {
     const ctx = this.ctx;
     const nowMs = performance.now();
@@ -533,9 +534,16 @@ export class SpaceRenderer {
       this.drawBeatRipples(ctx, nowMs);
     }
 
-    // 4. Orbital trails (Body-colored or Velocity-colored, softly breathing with music mids)
+    // 4. Orbital trails (Body-colored or Velocity-colored, per-band reactive in 3-Band Live mode)
     if (options.trailLength > 0) {
-      this.drawTrails(ctx, bodies, options.trailLength, options.trailColorMode, audio);
+      this.drawTrails(
+        ctx,
+        bodies,
+        options.trailLength,
+        options.trailColorMode,
+        audio,
+        symphonyActive
+      );
     }
 
     // 5. End-state escape highlights (surviving binary halo + escaped trajectory beacon)
@@ -553,8 +561,8 @@ export class SpaceRenderer {
       this.drawVelocityVectors(ctx, bodies, interaction);
     }
 
-    // 8. Glowing mass-scaled stars
-    this.drawStars(ctx, bodies, interaction, endState, options, nowMs, audio);
+    // 8. Glowing mass-scaled stars (each star pulses to its own band in 3-Band Live mode)
+    this.drawStars(ctx, bodies, interaction, endState, options, nowMs, audio, symphonyActive);
 
     // 9. Collision shockwave ring animation
     if (endState?.type === 'collision') {
@@ -757,11 +765,13 @@ export class SpaceRenderer {
     bodies: readonly BodyState[],
     trailLength: number,
     mode: TrailColorMode,
-    audio?: AudioFeatures
+    audio?: AudioFeatures,
+    symphonyActive = false
   ): void {
     const BUCKETS = 28;
-    const widthBoost = audio?.active ? 1 + audio.mid * 0.55 + audio.beat * 0.35 : 1;
-    const alphaBoost = audio?.active ? 1 + audio.mid * 0.14 : 1;
+    const perStarBand = audio?.active
+      ? [audio.bass, audio.mid, audio.treble]
+      : [0, 0, 0];
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -771,6 +781,14 @@ export class SpaceRenderer {
       const buf = this.trails[bIdx];
       const totalPts = Math.min(buf.count, trailLength);
       if (totalPts < 2) continue;
+
+      const starEnergy = symphonyActive
+        ? perStarBand[bIdx]
+        : (audio?.active ? audio.mid : 0);
+      const widthBoost = audio?.active
+        ? 1 + starEnergy * 0.72 + (bIdx === 0 || !symphonyActive ? audio.beat * 0.32 : 0)
+        : 1;
+      const alphaBoost = audio?.active ? 1 + starEnergy * 0.18 : 1;
 
       const oldestOffset = buf.count - totalPts;
       const startRing =
@@ -973,18 +991,34 @@ export class SpaceRenderer {
     endState: EndState,
     options: RenderOptions,
     nowMs: number,
-    audio?: AudioFeatures
+    audio?: AudioFeatures,
+    symphonyActive = false
   ): void {
     ctx.save();
 
-    const audioPulse = audio?.active ? 1 + audio.bass * 0.48 + audio.beat * 0.42 : 1;
-    const corePulse = audio?.active ? 1 + audio.bass * 0.14 + audio.beat * 0.12 : 1;
+    const bandLabels = ['BASS', 'MID', 'HIGH'];
 
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];
       const pos = this.worldToScreen(b.x, b.y);
-      const rCore = this.getStarVisualRadiusPx(b, options.starSizeScale) * corePulse;
       const [cr, cg, cb] = hexToRgb(b.color);
+
+      // In 3-Band Live mode, each star pulses strictly to ITS OWN instrument band!
+      let starBand = 0;
+      let starFlux = 0;
+      if (audio?.active) {
+        if (symphonyActive) {
+          starBand = i === 0 ? audio.bass : i === 1 ? audio.mid : audio.treble;
+          starFlux = i === 0 ? Math.max(audio.beat, audio.bassFlux) : i === 1 ? audio.midFlux : audio.trebleFlux;
+        } else {
+          starBand = audio.bass;
+          starFlux = audio.beat;
+        }
+      }
+
+      const audioPulse = audio?.active ? 1 + starBand * 0.62 + starFlux * 0.48 : 1;
+      const corePulse = audio?.active ? 1 + starBand * 0.22 + starFlux * 0.16 : 1;
+      const rCore = this.getStarVisualRadiusPx(b, options.starSizeScale) * corePulse;
 
       const isHovered =
         interaction.hovered?.kind === 'body' && interaction.hovered.index === i;
@@ -994,7 +1028,7 @@ export class SpaceRenderer {
         endState?.type === 'collision' &&
         (endState.pair[0] === i || endState.pair[1] === i);
 
-      // Outer atmospheric corona glow (scales gently with mass, glowIntensity & bass beats)
+      // Outer atmospheric corona glow (scales gently with mass, glowIntensity & band energy)
       const glowRadius =
         rCore *
         (3.1 + Math.min(1.6, Math.cbrt(b.mass) * 0.45)) *
@@ -1018,14 +1052,14 @@ export class SpaceRenderer {
       ctx.arc(pos.x, pos.y, glowRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle diffraction spikes for heavier stars (m >= 4) or intense beats
-      if (b.mass >= 4 || (audio?.active && audio.beat > 0.35)) {
+      // Subtle diffraction spikes for heavier stars (m >= 4) or sharp band peaks
+      if (b.mass >= 4 || (audio?.active && (starFlux > 0.32 || starBand > 0.68))) {
         const spikeFactor = b.mass >= 4
           ? 2.1 + Math.min(1.4, Math.log10(b.mass) * 0.9)
-          : 1.6 + (audio?.beat ?? 0) * 1.4;
+          : 1.55 + starFlux * 1.65;
         const spikeLen = rCore * spikeFactor * options.glowIntensity;
         ctx.save();
-        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.65, 0.35 * audioPulse).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.75, 0.35 * audioPulse).toFixed(2)})`;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(pos.x - spikeLen, pos.y);
@@ -1078,14 +1112,16 @@ export class SpaceRenderer {
         ctx.stroke();
       }
 
-      // Clean star identifier + mass tag
+      // Clean star identifier + mass or 3-Band Live music role tag
       ctx.font = '600 11px "JetBrains Mono", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
       const tagText = interaction.isEditable
         ? `${b.symbol} (${b.mass.toFixed(1)})`
-        : b.symbol;
+        : symphonyActive && audio?.active
+          ? `${b.symbol} · ${bandLabels[i]}`
+          : b.symbol;
       ctx.fillText(tagText, pos.x, pos.y - rCore - 6);
     }
 

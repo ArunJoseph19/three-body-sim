@@ -114,6 +114,23 @@ export interface AdvanceResult {
   hitBudget: boolean;
 }
 
+/**
+ * Per-star 3-band free musical steering parameters (active only in 3-Band Live
+ * music mode, where α follows Bass, β follows Melody/Mids, γ follows Highs).
+ */
+export interface SymphonyDrive {
+  bass: number;
+  mid: number;
+  treble: number;
+  bassFlux: number;
+  midFlux: number;
+  trebleFlux: number;
+  midCentroid: number;
+  beat: number;
+  sensitivity: number;
+  swirlPhase: number;
+}
+
 /** Physical stellar radius scaling with mass^(1/3) */
 export function computeStarRadius(mass: number, radiusScale = STAR_RADIUS_BASE): number {
   return radiusScale * Math.cbrt(Math.max(mass, 0.01));
@@ -217,6 +234,7 @@ export class PhysicsEngine {
   private baseGravity = G;
   private effectiveGravityMult = 1.0;
   private grooveConfinement = false;
+  private symphonyDrive: SymphonyDrive | null = null;
   private rtol = 1e-12;
   private atol = 1e-13;
   private h = 0.002;
@@ -294,6 +312,17 @@ export class PhysicsEngine {
   public setAudioGravityModulation(multiplier: number, confine = false): void {
     this.effectiveGravityMult = Math.max(0.45, Math.min(2.2, multiplier));
     this.grooveConfinement = confine;
+  }
+
+  /**
+   * Enable or disable 3-Band Free Music Motion (Symphony mode).
+   * Pass null to immediately return to pure unsoftened Newtonian gravity.
+   */
+  public setSymphonyDrive(drive: SymphonyDrive | null): void {
+    this.symphonyDrive = drive;
+    if (drive !== null) {
+      this.periodicLockPeriod = null;
+    }
   }
 
   /**
@@ -481,13 +510,19 @@ export class PhysicsEngine {
     const x2 = state[4];
     const y2 = state[5];
 
-    const gEff = this.baseGravity * this.effectiveGravityMult;
+    const sym = this.symphonyDrive;
+    const gEff =
+      sym !== null
+        ? this.baseGravity * (0.72 + 0.85 * sym.bass)
+        : this.baseGravity * this.effectiveGravityMult;
+    // Soften close approaches ONLY during 3-Band Free Music mode so slingshots flow continuously
+    const softEps2 = sym !== null ? 0.08 : 0;
 
     // Pair (0, 1)
     {
       const dx = x1 - x0;
       const dy = y1 - y0;
-      const r2 = Math.max(dx * dx + dy * dy, 1e-30);
+      const r2 = Math.max(dx * dx + dy * dy + softEps2, 1e-30);
       const invR3 = gEff / (r2 * Math.sqrt(r2));
       const f0 = m1 * invR3;
       const f1 = m0 * invR3;
@@ -501,7 +536,7 @@ export class PhysicsEngine {
     {
       const dx = x2 - x0;
       const dy = y2 - y0;
-      const r2 = Math.max(dx * dx + dy * dy, 1e-30);
+      const r2 = Math.max(dx * dx + dy * dy + softEps2, 1e-30);
       const invR3 = gEff / (r2 * Math.sqrt(r2));
       const f0 = m2 * invR3;
       const f2 = m0 * invR3;
@@ -515,7 +550,7 @@ export class PhysicsEngine {
     {
       const dx = x2 - x1;
       const dy = y2 - y1;
-      const r2 = Math.max(dx * dx + dy * dy, 1e-30);
+      const r2 = Math.max(dx * dx + dy * dy + softEps2, 1e-30);
       const invR3 = gEff / (r2 * Math.sqrt(r2));
       const f1 = m2 * invR3;
       const f2 = m1 * invR3;
@@ -525,8 +560,98 @@ export class PhysicsEngine {
       ay2 -= dy * f2;
     }
 
-    // Optional soft harmonic containment halo (active ONLY in Gravity Groove audio mode)
-    if (this.grooveConfinement) {
+    // 3-Band Free Music Motion: Star α (Bass), Star β (Melody/Mids), Star γ (Highs)
+    if (sym !== null) {
+      const mTot = m0 + m1 + m2;
+      if (mTot > 0) {
+        const cmx = (m0 * x0 + m1 * x1 + m2 * x2) / mTot;
+        const cmy = (m0 * y0 + m1 * y1 + m2 * y2) / mTot;
+        const vcmx = (m0 * state[6] + m1 * state[8] + m2 * state[10]) / mTot;
+        const vcmy = (m0 * state[7] + m1 * state[9] + m2 * state[11]) / mTot;
+
+        const sens = Math.max(0.3, Math.min(2.2, sym.sensitivity));
+        const overallEnergy = Math.min(
+          1,
+          sym.bass * 0.45 + sym.mid * 0.35 + sym.treble * 0.2
+        );
+        // Gentle cosmic viscosity balances musical drive & settles smoothly on silence
+        const damp = 0.44 + (1 - overallEnergy) * 0.32;
+
+        const mx = [0, 0, 0];
+        const my = [0, 0, 0];
+        const xs = [x0, x1, x2];
+        const ys = [y0, y1, y2];
+        const vxs = [state[6], state[8], state[10]];
+        const vys = [state[7], state[9], state[11]];
+
+        for (let i = 0; i < 3; i++) {
+          const rx = xs[i] - cmx;
+          const ry = ys[i] - cmy;
+          const r = Math.hypot(rx, ry);
+          const safeR = Math.max(r, 0.12);
+          const urx = r > 1e-4 ? rx / safeR : Math.cos((i * 2 * Math.PI) / 3);
+          const ury = r > 1e-4 ? ry / safeR : Math.sin((i * 2 * Math.PI) / 3);
+          const utx = -ury;
+          const uty = urx;
+
+          let aRad = 0;
+          let aTan = 0;
+
+          if (i === 0) {
+            // Star α (Cyan) — BASS / KICK: deep breathing radius + heavy tangential surges
+            const rTarget = 1.05 + 1.55 * sym.bass + 0.55 * sym.beat;
+            aRad =
+              0.78 * (rTarget - r) +
+              1.45 * sym.bassFlux * sens * (r < 2.3 ? 1 : -0.8);
+            aTan =
+              sym.swirlPhase *
+              (0.42 + 2.4 * sym.bass + 1.45 * sym.beat) *
+              sens;
+          } else if (i === 1) {
+            // Star β (Gold) — MIDS / MELODY: pitch centroid smoothly bends orbit direction & sweep
+            const rTarget = 1.85 + 1.55 * sym.mid + 0.95 * sym.midCentroid;
+            const pitchSpin = Math.tanh(
+              sym.midCentroid * 2.1 + 0.38 * sym.swirlPhase
+            );
+            aRad =
+              0.85 * (rTarget - r) +
+              1.15 * sym.midFlux * sens * (sym.midCentroid >= 0 ? 1 : -1);
+            aTan =
+              pitchSpin * (0.55 + 2.55 * sym.mid + 1.25 * sym.midFlux) * sens;
+          } else {
+            // Star γ (Rose) — HIGHS / HI-HATS: agile counter-swirl & slingshot dives on percussion
+            const rTarget = 2.4 + 1.55 * sym.treble + 0.65 * sym.trebleFlux;
+            aRad = 0.82 * (rTarget - r) - 1.75 * sym.trebleFlux * sens;
+            aTan =
+              -sym.swirlPhase *
+              (0.65 + 3.0 * sym.treble + 1.95 * sym.trebleFlux) *
+              sens;
+          }
+
+          // Soft outer cosmic bowl so stars stay beautifully framed during huge drops
+          if (r > 4.6) {
+            const excess = r - 4.6;
+            aRad -= 0.45 * excess * excess;
+          }
+
+          const vrx = vxs[i] - vcmx;
+          const vry = vys[i] - vcmy;
+          mx[i] = urx * aRad + utx * aTan - damp * vrx;
+          my[i] = ury * aRad + uty * aTan - damp * vry;
+        }
+
+        // Remove net linear momentum drift so barycenter stays pinned dead-center
+        const acmx = (m0 * mx[0] + m1 * mx[1] + m2 * mx[2]) / mTot;
+        const acmy = (m0 * my[0] + m1 * my[1] + m2 * my[2]) / mTot;
+
+        ax0 += mx[0] - acmx;
+        ay0 += my[0] - acmy;
+        ax1 += mx[1] - acmx;
+        ay1 += my[1] - acmy;
+        ax2 += mx[2] - acmx;
+        ay2 += my[2] - acmy;
+      }
+    } else if (this.grooveConfinement) {
       const mTot = m0 + m1 + m2;
       if (mTot > 0) {
         const cmx = (m0 * x0 + m1 * x1 + m2 * x2) / mTot;

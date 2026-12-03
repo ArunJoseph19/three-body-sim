@@ -73,10 +73,13 @@ function initApp(): void {
   let zeroMomentumMode = true;
   let ignoreEndStatesOverride = false;
 
-  // Music Sync state
-  let musicMode: MusicMotionMode = 'pulse';
+  // Music Sync state (defaults to 3-Band Live: α=Bass, β=Melody, γ=Highs)
+  let musicMode: MusicMotionMode = 'symphony';
   let musicSensitivity = 1.0;
   let smoothedMusicTempo = 1.0;
+  let swirlPhase = 1;
+  let beatDropCounter = 0;
+  let currentPresetId: string | '__custom__' = initialPreset.id;
 
   const renderOptions: RenderOptions = {
     showGrid: true,
@@ -148,6 +151,7 @@ function initApp(): void {
     }
 
     if (preserveCustomBadge) {
+      currentPresetId = '__custom__';
       ui.setPresetMetadata('__custom__', 'Custom Setup');
     }
     ui.setSnapshotDirty(editedMidRun, hasCustomSnapshot);
@@ -183,9 +187,15 @@ function initApp(): void {
 
     engine.setGravity(G, false);
     engine.setAudioGravityModulation(1.0, false);
+    engine.setSymphonyDrive(null);
+    if (musicEngine.isActive() && musicMode === 'symphony') {
+      musicMode = 'pulse';
+      ui.setMusicMode('pulse');
+    }
     engine.setRadiusScale(preset.radiusScale);
     engine.loadState(bodies);
     engine.setPeriodicLock(preset.exactPeriod ?? null);
+    currentPresetId = preset.id;
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.clearBeatRipples();
@@ -235,6 +245,7 @@ function initApp(): void {
     engine.setRadiusScale(STAR_RADIUS_BASE);
     engine.loadState(bodies);
     engine.setPeriodicLock(null);
+    currentPresetId = '__custom__';
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.recordTrailSample(engine.bodies);
@@ -302,6 +313,7 @@ function initApp(): void {
     engine.setRadiusScale(STAR_RADIUS_BASE);
     engine.loadState(bodies);
     engine.setPeriodicLock(null);
+    currentPresetId = '__custom__';
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.recordTrailSample(engine.bodies);
@@ -365,8 +377,34 @@ function initApp(): void {
 
   function syncMusicStoppedState(): void {
     engine.setAudioGravityModulation(1.0, false);
+    engine.setSymphonyDrive(null);
     smoothedMusicTempo = 1.0;
     ui.updateMusicConnectionUI(false, 'none', 'Off');
+    ui.setScreensaverSymphonyBadge(false);
+    ui.setPresetMetadata(currentPresetId);
+  }
+
+  function onMusicConnected(): void {
+    ui.updateMusicConnectionUI(
+      true,
+      musicEngine.getSourceKind(),
+      musicEngine.getSourceLabel()
+    );
+    if (musicMode === 'symphony') {
+      if (engine.endState !== null) {
+        engine.clearEndState();
+        ui.updateEndStateBanner(null, engine.bodies);
+      }
+      isRunning = true;
+      ui.updatePlaybackState(true, null);
+      ui.setScreensaverSymphonyBadge(true);
+      renderer.clearTrails();
+      renderer.recordTrailSample(engine.bodies);
+      if (renderOptions.trailLength < 1800) {
+        renderOptions.trailLength = 2000;
+        ui.setTrailLengthDisplay(2000);
+      }
+    }
   }
 
   musicEngine.setOnEnded(() => {
@@ -509,29 +547,17 @@ function initApp(): void {
     // Music & Spotify Sync callbacks
     onStartAudioTab: async () => {
       await musicEngine.startTabCapture();
-      ui.updateMusicConnectionUI(
-        true,
-        musicEngine.getSourceKind(),
-        musicEngine.getSourceLabel()
-      );
+      onMusicConnected();
     },
 
     onStartAudioMic: async () => {
       await musicEngine.startMicCapture();
-      ui.updateMusicConnectionUI(
-        true,
-        musicEngine.getSourceKind(),
-        musicEngine.getSourceLabel()
-      );
+      onMusicConnected();
     },
 
     onStartAudioFile: async (file: File) => {
       await musicEngine.startAudioFile(file);
-      ui.updateMusicConnectionUI(
-        true,
-        musicEngine.getSourceKind(),
-        musicEngine.getSourceLabel()
-      );
+      onMusicConnected();
     },
 
     onToggleFilePlayback: () => musicEngine.toggleFilePlayback(),
@@ -549,8 +575,20 @@ function initApp(): void {
       musicMode = mode;
       if (mode === 'pulse') {
         engine.setAudioGravityModulation(1.0, false);
-      } else {
+        engine.setSymphonyDrive(null);
+        ui.setScreensaverSymphonyBadge(false);
+        ui.setPresetMetadata(currentPresetId);
+      } else if (mode === 'groove') {
+        engine.setSymphonyDrive(null);
         engine.setPeriodicLock(null);
+        ui.setScreensaverSymphonyBadge(false);
+        ui.setPresetMetadata(currentPresetId);
+      } else {
+        engine.setAudioGravityModulation(1.0, false);
+        engine.setPeriodicLock(null);
+        if (musicEngine.isActive()) {
+          ui.setScreensaverSymphonyBadge(true);
+        }
       }
     },
 
@@ -744,41 +782,80 @@ function initApp(): void {
     // 1. Sample real-time music spectrum (no-op idle struct when audio is off)
     const audio: AudioFeatures = musicEngine.sample(frameDtSec, musicSensitivity);
 
-    // 2. Smoothly derive musical tempo warp & optional Gravity Groove modulation
+    // 2. Smoothly derive musical motion mode (3-Band Live, Rhythm Pulse, or Gravity Groove)
+    const symphonyActive = audio.active && musicMode === 'symphony';
+
     if (audio.active) {
-      const targetTempo = Math.min(
-        3.2,
-        Math.max(0.35, 0.42 + audio.energy * 1.45 + audio.beat * 0.95)
-      );
-      const tempoLerp = 1 - Math.exp(-8.5 * frameDtSec);
-      smoothedMusicTempo += (targetTempo - smoothedMusicTempo) * tempoLerp;
-
-      if (musicMode === 'groove') {
-        const gMod = 0.72 + audio.bass * 0.65 + audio.beat * 0.25;
-        engine.setAudioGravityModulation(gMod, true);
-        if (audio.beatTriggered && audio.bass > 0.32 && isRunning) {
-          engine.applyAudioBeatPulse(0.055 * musicSensitivity * audio.bass);
-        }
-      } else {
-        engine.setAudioGravityModulation(1.0, false);
-      }
-
       if (audio.beatTriggered && isRunning) {
+        beatDropCounter++;
+        // Gently reverse global swirl every ~8 strong bass drops so long songs keep evolving
+        if (beatDropCounter % 8 === 0) {
+          swirlPhase = -swirlPhase;
+        }
         const currentTel = engine.getTelemetry();
         renderer.spawnBeatRipple(
           currentTel.barycenter,
           0.55 + audio.bass * 0.65
         );
       }
+
+      if (symphonyActive) {
+        // 3-Band Free Music Motion: α = Bass, β = Melody/Pitch, γ = Highs/Percussion
+        engine.setAudioGravityModulation(1.0, false);
+        engine.setSymphonyDrive({
+          bass: audio.bass,
+          mid: audio.mid,
+          treble: audio.treble,
+          bassFlux: audio.bassFlux,
+          midFlux: audio.midFlux,
+          trebleFlux: audio.trebleFlux,
+          midCentroid: audio.midCentroid,
+          beat: audio.beat,
+          sensitivity: musicSensitivity,
+          swirlPhase,
+        });
+        const targetTempo = Math.min(
+          2.4,
+          Math.max(0.45, 0.55 + audio.energy * 1.15 + audio.beat * 0.55)
+        );
+        smoothedMusicTempo +=
+          (targetTempo - smoothedMusicTempo) * (1 - Math.exp(-8 * frameDtSec));
+      } else if (musicMode === 'groove') {
+        engine.setSymphonyDrive(null);
+        const targetTempo = Math.min(
+          3.0,
+          Math.max(0.35, 0.42 + audio.energy * 1.45 + audio.beat * 0.95)
+        );
+        smoothedMusicTempo +=
+          (targetTempo - smoothedMusicTempo) * (1 - Math.exp(-8.5 * frameDtSec));
+        const gMod = 0.72 + audio.bass * 0.65 + audio.beat * 0.25;
+        engine.setAudioGravityModulation(gMod, true);
+        if (audio.beatTriggered && audio.bass > 0.32 && isRunning) {
+          engine.applyAudioBeatPulse(0.055 * musicSensitivity * audio.bass);
+        }
+      } else {
+        // Rhythm Pulse: exact preset choreography preserved while tempo & visuals dance
+        engine.setSymphonyDrive(null);
+        engine.setAudioGravityModulation(1.0, false);
+        const targetTempo = Math.min(
+          3.2,
+          Math.max(0.35, 0.42 + audio.energy * 1.45 + audio.beat * 0.95)
+        );
+        smoothedMusicTempo +=
+          (targetTempo - smoothedMusicTempo) * (1 - Math.exp(-8.5 * frameDtSec));
+      }
     } else {
-      smoothedMusicTempo += (1.0 - smoothedMusicTempo) * (1 - Math.exp(-6 * frameDtSec));
+      smoothedMusicTempo +=
+        (1.0 - smoothedMusicTempo) * (1 - Math.exp(-6 * frameDtSec));
       engine.setAudioGravityModulation(1.0, false);
+      engine.setSymphonyDrive(null);
     }
 
-    // 3. Screensaver Auto-Cycle across verified eternal choreographies
+    // 3. Screensaver Auto-Cycle across verified eternal choreographies (disabled during 3-Band Live)
     if (
       appMode === 'screensaver' &&
       autoCycleEnabled &&
+      !symphonyActive &&
       isRunning &&
       engine.endState === null
     ) {
@@ -794,7 +871,7 @@ function initApp(): void {
       const simDt = frameDtSec * BASE_SIM_TIME_PER_SEC * effectiveSpeed;
 
       const result = engine.advance(simDt, {
-        detectEndStates: !ignoreEndStatesOverride,
+        detectEndStates: !ignoreEndStatesOverride && !symphonyActive,
         maxSubsteps: 9000,
         timeBudgetMs: 11,
         onSubstep: (bodies) => {
@@ -839,7 +916,8 @@ function initApp(): void {
         dragging: draggingTarget,
         selectedBodyIndex: draggingTarget?.index ?? hoveredTarget?.index ?? null,
       },
-      audio
+      audio,
+      symphonyActive
     );
 
     // 7. Audio meters & throttled ~20Hz HUD telemetry updates

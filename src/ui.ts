@@ -127,6 +127,8 @@ export class SimulationUI {
   private elMeterTreble = mustEl<HTMLDivElement>('meter-treble');
   private elMusicFeedback = mustEl<HTMLParagraphElement>('music-feedback');
   private elMusicModeGroup = mustEl<HTMLDivElement>('music-mode-group');
+  private elMusicStyleHint = mustEl<HTMLSpanElement>('music-style-hint');
+  private elSymphonyLegend = mustEl<HTMLDivElement>('symphony-legend');
   private elMusicSensSlider = mustEl<HTMLInputElement>('music-sensitivity-slider');
   private elMusicSensReadout = mustEl<HTMLSpanElement>('music-sensitivity-readout');
   private elSpotifyInput = mustEl<HTMLInputElement>('input-spotify-url');
@@ -436,8 +438,9 @@ export class SimulationUI {
       .querySelectorAll<HTMLButtonElement>('.seg-btn')
       .forEach((btn) => {
         btn.addEventListener('click', () => {
+          const raw = btn.dataset.musicMode;
           const mode: MusicMotionMode =
-            btn.dataset.musicMode === 'groove' ? 'groove' : 'pulse';
+            raw === 'groove' ? 'groove' : raw === 'pulse' ? 'pulse' : 'symphony';
           this.setMusicMode(mode);
           this.callbacks.onMusicModeChange(mode);
         });
@@ -667,6 +670,24 @@ export class SimulationUI {
       .forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.musicMode === mode);
       });
+    this.elSymphonyLegend.classList.toggle('hidden', mode !== 'symphony');
+    this.elMusicStyleHint.textContent =
+      mode === 'symphony'
+        ? 'Free 3-Star Motion'
+        : mode === 'pulse'
+          ? 'Preset Tempo + Glow'
+          : 'Audio-Bent Gravity';
+  }
+
+  public setScreensaverSymphonyBadge(active: boolean): void {
+    if (active) {
+      this.elSsOrbitText.textContent = '3-Band Live';
+      this.elSsOrbitTag.textContent = 'MUSIC';
+      this.elSsOrbitTag.classList.remove('is-custom');
+      this.elSsOrbitTag.classList.add('is-music');
+    } else {
+      this.elSsOrbitTag.classList.remove('is-music');
+    }
   }
 
   public setMusicFeedback(message: string, isError = false): void {
@@ -761,6 +782,7 @@ export class SimulationUI {
         'Custom configuration. Close Advanced anytime to watch it full-screen; press R to restore your saved start.';
       this.elSsOrbitText.textContent = title;
       this.elSsOrbitTag.textContent = 'CUSTOM';
+      this.elSsOrbitTag.classList.remove('is-music');
       this.elSsOrbitTag.classList.add('is-custom');
       return;
     }
@@ -771,6 +793,7 @@ export class SimulationUI {
       this.elPresetDesc.textContent = found.description;
       this.elSsOrbitText.textContent = found.shortName;
       this.elSsOrbitTag.textContent = found.eternal ? 'ETERNAL' : 'CHAOTIC';
+      this.elSsOrbitTag.classList.remove('is-music');
       this.elSsOrbitTag.classList.toggle('is-custom', !found.eternal);
     }
   }
