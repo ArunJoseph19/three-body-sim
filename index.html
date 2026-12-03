@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Three-Body Observatory — High-Precision RKF45 Gravitational Simulator</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Full-Viewport 60fps Canvas -->
+      <canvas id="sim-canvas" aria-label="2D Three-Body Gravitational Simulation"></canvas>
+
+      <!-- Top-Left Dark-Space Telemetry HUD -->
+      <header class="hud-telemetry glass-panel" aria-label="Astrophysics Telemetry">
+        <div class="hud-header-row">
+          <div class="brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <span class="brand-title">THREE-BODY OBSERVATORY</span>
+            <span class="engine-badge">RKF45 · G=1</span>
+          </div>
+          <div id="status-pill" class="status-pill status-paused">PAUSED · EDITABLE</div>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="metric">
+            <span class="metric-label">ELAPSED TIME (t)</span>
+            <span id="tel-time" class="metric-value">0.000</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">TOTAL ENERGY (E)</span>
+            <span id="tel-energy" class="metric-value">-1.287142</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">DRIFT (|ΔE / E₀|)</span>
+            <span id="tel-drift" class="metric-value drift-good">0.00e+0</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">ANG. MOMENTUM (Lz)</span>
+            <span id="tel-angmom" class="metric-value">+0.000000</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">BARYCENTER (CM)</span>
+            <span id="tel-barycenter" class="metric-value">(+0.00, +0.00)</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">ADAPTIVE STEP (h)</span>
+            <span id="tel-step" class="metric-value">2.00e-3</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Collapse/Expand Floating Button for Controls -->
+      <button
+        id="btn-toggle-panel"
+        class="panel-toggle-btn glass-panel"
+        type="button"
+        title="Toggle Control Panel"
+        aria-label="Toggle Control Panel"
+      >
+        <span id="toggle-panel-icon">▸</span>
+      </button>
+
+      <!-- Right Floating Control Dock -->
+      <aside id="control-dock" class="control-dock glass-panel" aria-label="Simulation Controls">
+        <!-- Playback Controls -->
+        <section class="panel-section">
+          <div class="playback-row">
+            <button id="btn-play-pause" class="btn btn-primary" type="button" title="Play / Pause (Space)">
+              <span id="play-icon">▶</span>
+              <span id="play-label">Launch</span>
+            </button>
+            <button id="btn-reset" class="btn btn-secondary" type="button" title="Reset to Saved Starting State (R)">
+              ↺ Reset
+            </button>
+            <button id="btn-clear" class="btn btn-ghost" type="button" title="Clear to Neutral Sandbox">
+              Clear
+            </button>
+          </div>
+          <div class="snapshot-bar">
+            <span id="snapshot-status" class="snapshot-label">Start state saved (Press R to restore)</span>
+            <button id="btn-save-snapshot" class="btn-inline hidden" type="button" title="Save current positions, velocities, and masses as Reset starting state">
+              Save as Start
+            </button>
+          </div>
+        </section>
+
+        <!-- Presets & Chaotic Trisolaris Generator -->
+        <section class="panel-section">
+          <div class="section-header">
+            <label for="preset-select" class="section-title">ORBITAL PRESETS</label>
+            <span id="preset-badge" class="micro-badge">Periodic</span>
+          </div>
+          <select id="preset-select" class="select-input"></select>
+          <p id="preset-description" class="preset-desc"></p>
+          <button id="btn-trisolaris" class="btn btn-chaos" type="button">
+            ✦ Chaotic Trisolaris Generator
+          </button>
+        </section>
+
+        <!-- Mass Controls (m1, m2, m3) -->
+        <section class="panel-section">
+          <div class="section-header">
+            <span class="section-title">STELLAR MASSES (0.1 – 50)</span>
+            <span class="micro-hint">r ∝ m¹ᐟ³</span>
+          </div>
+          <div id="mass-controls" class="mass-list"></div>
+        </section>
+
+        <!-- Speed & Physics Controls -->
+        <section class="panel-section">
+          <div class="section-header">
+            <label for="speed-slider" class="section-title">SIMULATION SPEED</label>
+            <span id="speed-readout" class="mono-accent">1.0×</span>
+          </div>
+          <input
+            id="speed-slider"
+            class="range-input"
+            type="range"
+            min="0"
+            max="1000"
+            value="434"
+          />
+          <div class="chip-row" id="speed-chips">
+            <button class="chip" data-speed="0.25" type="button">0.25×</button>
+            <button class="chip" data-speed="1" type="button">1×</button>
+            <button class="chip" data-speed="3" type="button">3×</button>
+            <button class="chip" data-speed="10" type="button">10×</button>
+            <button class="chip" data-speed="20" type="button">20×</button>
+          </div>
+
+          <div class="momentum-row">
+            <label class="toggle-label" title="Keep net linear momentum strictly zero whenever editing velocities or masses">
+              <input id="toggle-zero-momentum" type="checkbox" checked />
+              <span class="toggle-switch"></span>
+              <span>Zero Net Momentum</span>
+            </label>
+            <button
+              id="btn-pin-barycenter"
+              class="btn btn-mini"
+              type="button"
+              title="Zero system momentum and center barycenter at (0, 0)"
+            >
+              Pin CM
+            </button>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel" title="Compact scale preserves point-like close slingshots like Burrau 3-4-5; Stellar scale uses visible star radii">
+              Collision Radius
+            </span>
+            <div class="segmented" id="radius-scale-group">
+              <button class="seg-btn active" data-scale="stellar" type="button">Stellar</button>
+              <button class="seg-btn" data-scale="compact" type="button">Compact</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Visuals & Camera -->
+        <section class="panel-section">
+          <div class="section-header">
+            <label for="trail-slider" class="section-title">ORBITAL TRAILS</label>
+            <span id="trail-readout" class="mono-accent">1400 pts</span>
+          </div>
+          <input
+            id="trail-slider"
+            class="range-input"
+            type="range"
+            min="0"
+            max="4000"
+            step="50"
+            value="1400"
+          />
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Trail Palette</span>
+            <div class="segmented" id="trail-mode-group">
+              <button class="seg-btn active" data-mode="body" type="button">Star Hue</button>
+              <button class="seg-btn" data-mode="velocity" type="button">Velocity</button>
+            </div>
+          </div>
+
+          <div class="momentum-row">
+            <label class="toggle-label" title="Automatically track the barycenter and zoom to frame the system (T)">
+              <input id="toggle-auto-track" type="checkbox" checked />
+              <span class="toggle-switch"></span>
+              <span>Auto-Track Camera</span>
+            </label>
+            <button id="btn-fit-camera" class="btn btn-mini" type="button" title="Reframe all stars (C)">
+              Fit View
+            </button>
+          </div>
+
+          <div class="pill-toggles">
+            <button id="toggle-grid" class="pill-btn active" type="button">Grid</button>
+            <button id="toggle-barycenter" class="pill-btn active" type="button">CM Crosshair</button>
+            <button id="toggle-vectors" class="pill-btn" type="button">Live Vectors</button>
+            <button id="toggle-horizon" class="pill-btn active" type="button">R=18 Ring</button>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Dramatic End-State Overlay Banner (Hyperbolic Escape / Stellar Collision) -->
+      <section id="endstate-banner" class="endstate-banner hidden" role="alert" aria-live="assertive">
+        <div class="endstate-glow"></div>
+        <div class="endstate-header">
+          <span id="endstate-tag" class="endstate-tag">HYPERBOLIC EJECTION</span>
+          <span id="endstate-time" class="endstate-time">t = 67.56</span>
+        </div>
+        <h2 id="endstate-title" class="endstate-title">Star α Escaped System Gravity</h2>
+        <p id="endstate-subtitle" class="endstate-subtitle"></p>
+        <div id="endstate-stats" class="endstate-stats"></div>
+        <div class="endstate-actions">
+          <button id="btn-end-replay" class="btn btn-primary" type="button">↺ Replay (R)</button>
+          <button id="btn-end-edit" class="btn btn-secondary" type="button">Reset &amp; Edit</button>
+          <button id="btn-end-continue" class="btn btn-ghost hidden" type="button">Continue Anyway</button>
+        </div>
+      </section>
+
+      <!-- Bottom-Left Context-Aware Hints -->
+      <footer id="canvas-hint" class="canvas-hint glass-panel">
+        Drag stars to reposition · Drag arrowheads for velocity · Wheel to zoom · Drag space to pan
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
