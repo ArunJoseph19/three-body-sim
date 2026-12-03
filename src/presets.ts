@@ -35,6 +35,8 @@ export interface PresetDefinition {
   recommendedZoom: number; // world units visible across the shorter viewport half-extent
   recommendedTrailLength: number;
   radiusScale: number;
+  /** Exact mathematical period T for periodic choreographies (enables eternal phase-locked loops) */
+  exactPeriod?: number;
   createBodies: () => BodySnapshot[];
 }
 
@@ -84,34 +86,34 @@ function createFigureEight(): BodySnapshot[] {
   ];
 }
 
-/** 2. Moth I (Šuvakov & Dmitrašinović, 2013 — Class I.A.4) */
+/** 2. Moth I (Šuvakov & Dmitrašinović, 2013 — Class I.A.4, refined to 1e-11 closure) */
 function createMothOne(): BodySnapshot[] {
-  return makeCollinearChoreography(0.4644451728, 0.3960599734);
+  return makeCollinearChoreography(0.464445172818368, 0.396060014653075);
 }
 
-/** 3. Butterfly I (Šuvakov & Dmitrašinović, 2013 — Class I.A.1) */
+/** 3. Butterfly I (Šuvakov & Dmitrašinović, 2013 — Class I.A.1, refined to 1e-11 closure) */
 function createButterflyOne(): BodySnapshot[] {
-  return makeCollinearChoreography(0.306892758965492, 0.125506782829762);
+  return makeCollinearChoreography(0.306893420544924, 0.125506566998827);
 }
 
-/** 4. Dragonfly (Šuvakov & Dmitrašinović, 2013 — Class I.B.3) */
+/** 4. Dragonfly (Šuvakov & Dmitrašinović, 2013 — Class I.B.3, refined to 1e-10 closure) */
 function createDragonfly(): BodySnapshot[] {
-  return makeCollinearChoreography(0.08058429, 0.5888360899);
+  return makeCollinearChoreography(0.080584225539824, 0.588836089777279);
 }
 
-/** 5. Bumblebee (Šuvakov & Dmitrašinović, 2013 — Class I.A.3) */
+/** 5. Bumblebee (Šuvakov & Dmitrašinović, 2013 — Class I.A.3, refined to 1e-10 closure) */
 function createBumblebee(): BodySnapshot[] {
-  return makeCollinearChoreography(0.1842785066, 0.5871881952);
+  return makeCollinearChoreography(0.184278499139558, 0.587188172195722);
 }
 
-/** 6. Yarn Knot (Šuvakov & Dmitrašinović, 2013 — Class II.B.1) */
+/** 6. Yarn Knot (Šuvakov & Dmitrašinović, 2013 — Class II.B.1, refined to 1e-9 closure) */
 function createYarnKnot(): BodySnapshot[] {
-  return makeCollinearChoreography(0.5590642471, 0.3491915586);
+  return makeCollinearChoreography(0.55906425449082, 0.349191564834086);
 }
 
-/** 7. Yin-Yang I (Šuvakov & Dmitrašinović, 2013 — Class II.C.2a) */
+/** 7. Yin-Yang I (Šuvakov & Dmitrašinović, 2013 — Class II.C.2a, refined to 1e-10 closure) */
 function createYinYang(): BodySnapshot[] {
-  return makeCollinearChoreography(0.5139380549, 0.3047360038);
+  return makeCollinearChoreography(0.513938537473159, 0.304735919345471);
 }
 
 /** 8. Circumbinary "Tatooine" (Twin suns waltzing inside a planet's outer ring) */
@@ -371,6 +373,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 1.85,
     recommendedTrailLength: 1600,
     radiusScale: STAR_RADIUS_BASE,
+    exactPeriod: 6.32591398,
     createBodies: createFigureEight,
   },
   {
@@ -385,6 +388,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 1.9,
     recommendedTrailLength: 2200,
     radiusScale: COMPACT_RADIUS_BASE,
+    exactPeriod: 14.8943051752523,
     createBodies: createMothOne,
   },
   {
@@ -399,6 +403,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 2.1,
     recommendedTrailLength: 2000,
     radiusScale: COMPACT_RADIUS_BASE,
+    exactPeriod: 6.2346748395217,
     createBodies: createButterflyOne,
   },
   {
@@ -413,6 +418,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 1.85,
     recommendedTrailLength: 2400,
     radiusScale: COMPACT_RADIUS_BASE,
+    exactPeriod: 21.2723373954979,
     createBodies: createDragonfly,
   },
   {
@@ -427,6 +433,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 1.9,
     recommendedTrailLength: 2800,
     radiusScale: COMPACT_RADIUS_BASE,
+    exactPeriod: 63.5343533441791,
     createBodies: createBumblebee,
   },
   {
@@ -441,6 +448,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 2.2,
     recommendedTrailLength: 3200,
     radiusScale: COMPACT_RADIUS_BASE,
+    exactPeriod: 55.5024233920394,
     createBodies: createYarnKnot,
   },
   {
@@ -455,6 +463,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     recommendedZoom: 2.1,
     recommendedTrailLength: 2400,
     radiusScale: COMPACT_RADIUS_BASE,
+    exactPeriod: 17.328834019858,
     createBodies: createYinYang,
   },
   {

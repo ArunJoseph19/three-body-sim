@@ -53,16 +53,17 @@ function initApp(): void {
   const renderer = new SpaceRenderer(canvas);
   const musicEngine = new MusicSyncEngine();
 
-  // App presentation mode (Screensaver by default, full Lab on demand)
+  // App presentation mode (Screensaver by default, stays on current orbit forever unless Auto-Cycle is turned on)
   let appMode: AppMode = 'screensaver';
   let eternalIndex = 0;
-  let autoCycleEnabled = true;
+  let autoCycleEnabled = false;
   let autoCycleElapsedSec = 0;
 
   // Saved Custom Starting State snapshot for hard Reset (R)
   let savedStartSnapshot: BodySnapshot[] = cloneSnapshot(initialBodies);
   let savedRadiusScale = initialPreset.radiusScale;
   let savedGravity = G;
+  let savedExactPeriod: number | null = initialPreset.exactPeriod ?? null;
   let hasCustomSnapshot = false;
   let editedMidRun = false;
 
@@ -137,6 +138,7 @@ function initApp(): void {
       savedStartSnapshot = engine.getSnapshot();
       savedRadiusScale = engine.getRadiusScale();
       savedGravity = engine.getGravity();
+      savedExactPeriod = null;
       hasCustomSnapshot = true;
       editedMidRun = false;
       renderer.clearTrails();
@@ -173,6 +175,7 @@ function initApp(): void {
     savedStartSnapshot = cloneSnapshot(bodies);
     savedRadiusScale = preset.radiusScale;
     savedGravity = G;
+    savedExactPeriod = preset.exactPeriod ?? null;
     hasCustomSnapshot = false;
     editedMidRun = false;
     ignoreEndStatesOverride = false;
@@ -182,6 +185,7 @@ function initApp(): void {
     engine.setAudioGravityModulation(1.0, false);
     engine.setRadiusScale(preset.radiusScale);
     engine.loadState(bodies);
+    engine.setPeriodicLock(preset.exactPeriod ?? null);
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.clearBeatRipples();
@@ -222,6 +226,7 @@ function initApp(): void {
     savedStartSnapshot = cloneSnapshot(bodies);
     savedRadiusScale = STAR_RADIUS_BASE;
     savedGravity = engine.getGravity();
+    savedExactPeriod = null;
     hasCustomSnapshot = true;
     editedMidRun = false;
     ignoreEndStatesOverride = false;
@@ -229,6 +234,7 @@ function initApp(): void {
 
     engine.setRadiusScale(STAR_RADIUS_BASE);
     engine.loadState(bodies);
+    engine.setPeriodicLock(null);
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.recordTrailSample(engine.bodies);
@@ -261,6 +267,7 @@ function initApp(): void {
     engine.setGravity(savedGravity, false);
     engine.setRadiusScale(savedRadiusScale);
     engine.loadState(cloneSnapshot(savedStartSnapshot));
+    engine.setPeriodicLock(savedExactPeriod);
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.recordTrailSample(engine.bodies);
@@ -286,6 +293,7 @@ function initApp(): void {
     savedStartSnapshot = cloneSnapshot(bodies);
     savedRadiusScale = STAR_RADIUS_BASE;
     savedGravity = G;
+    savedExactPeriod = null;
     hasCustomSnapshot = true;
     editedMidRun = false;
     ignoreEndStatesOverride = false;
@@ -293,6 +301,7 @@ function initApp(): void {
     engine.setGravity(G, false);
     engine.setRadiusScale(STAR_RADIUS_BASE);
     engine.loadState(bodies);
+    engine.setPeriodicLock(null);
     renderer.clearTrails();
     renderer.clearShockwave();
     renderer.recordTrailSample(engine.bodies);
@@ -318,6 +327,7 @@ function initApp(): void {
     savedStartSnapshot = engine.getSnapshot();
     savedRadiusScale = engine.getRadiusScale();
     savedGravity = engine.getGravity();
+    savedExactPeriod = null;
     hasCustomSnapshot = true;
     editedMidRun = false;
     ui.setSnapshotDirty(false, true);
@@ -379,8 +389,6 @@ function initApp(): void {
       setAppMode('advanced');
     },
     onReturnToEternal: () => {
-      autoCycleEnabled = true;
-      ui.setAutoCycleActive(true);
       loadPreset(ETERNAL_PRESETS[eternalIndex].id, true, true);
     },
     onClear: () => clearSandbox(),
@@ -541,6 +549,8 @@ function initApp(): void {
       musicMode = mode;
       if (mode === 'pulse') {
         engine.setAudioGravityModulation(1.0, false);
+      } else {
+        engine.setPeriodicLock(null);
       }
     },
 

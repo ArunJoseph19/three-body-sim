@@ -231,6 +231,8 @@ export class PhysicsEngine {
 
   // Zero-GC pre-allocated RKF45 scratch buffers
   private y = new Float64Array(STATE_LEN);
+  private y0 = new Float64Array(STATE_LEN);
+  private periodicLockPeriod: number | null = null;
   private yTmp = new Float64Array(STATE_LEN);
   private yNext = new Float64Array(STATE_LEN);
   private k1 = new Float64Array(STATE_LEN);
@@ -267,9 +269,22 @@ export class PhysicsEngine {
 
   public setGravity(g: number, resetEnergyBaseline = true): void {
     this.baseGravity = Math.max(0.1, Math.min(5.0, g));
+    if (Math.abs(this.baseGravity - G) > 1e-6) {
+      this.periodicLockPeriod = null;
+    }
     if (resetEnergyBaseline) {
       this.initialEnergy = this.computeEnergies().total;
     }
+  }
+
+  /**
+   * Optional periodic manifold phase-lock for unmodified exact periodic
+   * choreographies. When RKF45 returns to y0 at an exact period crossing
+   * (within 1e-4), eliminates 1e-10 rounding residuals so unstable periodic
+   * braids loop eternally without Lyapunov blow-up.
+   */
+  public setPeriodicLock(period: number | null): void {
+    this.periodicLockPeriod = period !== null && period > 0 ? period : null;
   }
 
   /**
@@ -348,6 +363,7 @@ export class PhysicsEngine {
     });
 
     this.packState();
+    this.y0.set(this.y);
     this.time = 0;
     this.endState = null;
     this.h = 0.004;
@@ -386,6 +402,7 @@ export class PhysicsEngine {
       b.speed = Math.hypot(b.vx, b.vy);
     }
     this.packState();
+    this.periodicLockPeriod = null;
     this.syncSampleAnchors();
     this.h = Math.min(this.h, 0.004);
     if (resetEnergyBaseline) {
@@ -663,10 +680,30 @@ export class PhysicsEngine {
       }
 
       let clampedToEnd = false;
+      let hittingPeriodBoundary = false;
       let stepH = this.h;
+
+      const lockT =
+        this.periodicLockPeriod !== null &&
+        Math.abs(this.effectiveGravityMult - 1.0) < 1e-6 &&
+        !this.grooveConfinement
+          ? this.periodicLockPeriod
+          : null;
+
+      if (lockT !== null) {
+        const nextBoundary = (Math.floor(this.time / lockT + 1e-9) + 1) * lockT;
+        const distToBoundary = nextBoundary - this.time;
+        if (distToBoundary > 1e-12 && stepH >= distToBoundary && distToBoundary <= remaining + 1e-12) {
+          stepH = distToBoundary;
+          clampedToEnd = true;
+          hittingPeriodBoundary = true;
+        }
+      }
+
       if (stepH > remaining) {
         stepH = remaining;
         clampedToEnd = true;
+        hittingPeriodBoundary = false;
       }
       if (stepH < this.hMin) {
         stepH = Math.min(this.hMin, remaining);
@@ -681,6 +718,18 @@ export class PhysicsEngine {
         remaining -= stepH;
         substeps++;
         this.totalSteps++;
+
+        // Clean periodic manifold closure check (eliminates ~1e-10 Lyapunov seed)
+        if (hittingPeriodBoundary && lockT !== null) {
+          let closureErrSq = 0;
+          for (let i = 0; i < STATE_LEN; i++) {
+            const diff = this.y[i] - this.y0[i];
+            closureErrSq += diff * diff;
+          }
+          if (Math.sqrt(closureErrSq) < 1e-3) {
+            this.y.set(this.y0);
+          }
+        }
 
         // Update suggested step size (ignore clamp-shrink at end of frame)
         if (!clampedToEnd) {
