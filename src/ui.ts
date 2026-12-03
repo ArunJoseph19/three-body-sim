@@ -13,12 +13,14 @@ import {
 } from './audio.ts';
 import type { BodyState, EndState, Telemetry } from './physics.ts';
 import type { PresetDefinition } from './presets.ts';
-import type { TrailColorMode } from './renderer.ts';
+import type { TrailColorMode, ViewMode } from './renderer.ts';
 
 export type AppMode = 'screensaver' | 'advanced';
 
 export interface UICallbacks {
   onSetAppMode: (mode: AppMode) => void;
+  onSetViewMode: (mode: ViewMode) => void;
+  onSelectPovTarget: (index: 0 | 1 | 2) => void;
   onStepEternalOrbit: (delta: -1 | 1) => void;
   onAutoCycleToggle: (enabled: boolean) => void;
   onTogglePlay: () => void;
@@ -103,6 +105,13 @@ export class SimulationUI {
   private elSsAutoCycle = mustEl<HTMLButtonElement>('btn-ss-autocycle');
   private elSsPlay = mustEl<HTMLButtonElement>('btn-ss-play');
   private elSsReset = mustEl<HTMLButtonElement>('btn-ss-reset');
+  private elSsPovBtn = mustEl<HTMLButtonElement>('btn-ss-pov');
+  private elSsPovColors = mustEl<HTMLDivElement>('ss-pov-colors');
+  private elPovBadge = mustEl<HTMLDivElement>('pov-badge');
+  private elPovBadgeDot = mustEl<HTMLSpanElement>('pov-badge-dot');
+  private elPovBadgeText = mustEl<HTMLSpanElement>('pov-badge-text');
+  private elLabViewModeGroup = mustEl<HTMLDivElement>('lab-view-mode-group');
+  private elLabPovTargetGroup = mustEl<HTMLDivElement>('lab-pov-target-group');
   private elSsMusic = mustEl<HTMLButtonElement>('btn-ss-music');
   private elSsMusicLabel = mustEl<HTMLSpanElement>('ss-music-label');
   private elSsEqBars = mustEl<HTMLSpanElement>('ss-eq-bars');
@@ -336,12 +345,14 @@ export class SimulationUI {
   private setupIdleFade(): void {
     const bumpActivity = () => {
       this.elSsPill.classList.remove('is-idle');
+      this.elPovBadge.classList.remove('is-idle');
       if (this.idleTimerId !== null) {
         window.clearTimeout(this.idleTimerId);
       }
       this.idleTimerId = window.setTimeout(() => {
         if (this.currentMode === 'screensaver' && !this.isMusicPopoverOpen) {
           this.elSsPill.classList.add('is-idle');
+          this.elPovBadge.classList.add('is-idle');
         }
       }, 4200);
     };
@@ -372,6 +383,41 @@ export class SimulationUI {
 
     this.elSsPlay.addEventListener('click', () => this.callbacks.onTogglePlay());
     this.elSsReset.addEventListener('click', () => this.callbacks.onReset(true));
+
+    // 3D Star-Rider POV toggle & star-color follower buttons (Screensaver + Lab)
+    this.elSsPovBtn.addEventListener('click', () => {
+      const next: ViewMode = this.elSsPovBtn.classList.contains('is-pov-active')
+        ? '2d'
+        : 'pov3d';
+      this.callbacks.onSetViewMode(next);
+    });
+
+    this.elSsPovColors
+      .querySelectorAll<HTMLButtonElement>('.pov-dot')
+      .forEach((dot) => {
+        dot.addEventListener('click', () => {
+          const idx = Number(dot.dataset.povIndex ?? '0') as 0 | 1 | 2;
+          this.callbacks.onSelectPovTarget(idx);
+        });
+      });
+
+    this.elLabViewModeGroup
+      .querySelectorAll<HTMLButtonElement>('.seg-btn')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode: ViewMode = btn.dataset.view === 'pov3d' ? 'pov3d' : '2d';
+          this.callbacks.onSetViewMode(mode);
+        });
+      });
+
+    this.elLabPovTargetGroup
+      .querySelectorAll<HTMLButtonElement>('.pov-star-pill')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.povIndex ?? '0') as 0 | 1 | 2;
+          this.callbacks.onSelectPovTarget(idx);
+        });
+      });
 
     this.elOpenAdvanced.addEventListener('click', () =>
       this.callbacks.onSetAppMode('advanced')
@@ -641,6 +687,41 @@ export class SimulationUI {
     if (mode === 'screensaver') {
       this.elSsPill.classList.remove('is-idle');
     }
+  }
+
+  public updatePovUI(viewMode: ViewMode, targetIndex: 0 | 1 | 2): void {
+    const isPov = viewMode === 'pov3d';
+    const meta = [
+      { label: 'α CYAN', color: '#38bdf8' },
+      { label: 'β GOLD', color: '#fbbf24' },
+      { label: 'γ ROSE', color: '#fb7185' },
+    ][targetIndex];
+
+    this.elSsPovBtn.classList.toggle('is-pov-active', isPov);
+    this.elPovBadge.classList.toggle('hidden', !isPov);
+    this.elPovBadgeText.textContent = `3D POV · FOLLOWING ${meta.label}`;
+    this.elPovBadgeDot.style.background = meta.color;
+    this.elPovBadgeDot.style.boxShadow = `0 0 10px ${meta.color}`;
+
+    this.elSsPovColors
+      .querySelectorAll<HTMLButtonElement>('.pov-dot')
+      .forEach((dot) => {
+        const idx = Number(dot.dataset.povIndex ?? '-1');
+        dot.classList.toggle('active', isPov && idx === targetIndex);
+      });
+
+    this.elLabViewModeGroup
+      .querySelectorAll<HTMLButtonElement>('.seg-btn')
+      .forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.view === viewMode);
+      });
+
+    this.elLabPovTargetGroup
+      .querySelectorAll<HTMLButtonElement>('.pov-star-pill')
+      .forEach((btn) => {
+        const idx = Number(btn.dataset.povIndex ?? '-1');
+        btn.classList.toggle('active', idx === targetIndex);
+      });
   }
 
   public toggleMusicPopover(): void {

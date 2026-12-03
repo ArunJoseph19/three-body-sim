@@ -513,10 +513,26 @@ export class PhysicsEngine {
     const sym = this.symphonyDrive;
     const gEff =
       sym !== null
-        ? this.baseGravity * (0.72 + 0.85 * sym.bass)
+        ? this.baseGravity * (0.95 + 1.15 * sym.bass + 0.45 * sym.beat)
         : this.baseGravity * this.effectiveGravityMult;
     // Soften close approaches ONLY during 3-Band Free Music mode so slingshots flow continuously
-    const softEps2 = sym !== null ? 0.08 : 0;
+    const softEps2 = sym !== null ? 0.09 : 0;
+
+    // In 3-Band Live mode, each star's live gravitational mass swells with ITS OWN music band
+    // so genuine 3-body gravitational slingshots dominate the choreography!
+    const sens = sym !== null ? Math.max(0.3, Math.min(2.2, sym.sensitivity)) : 1.0;
+    const gm0 =
+      sym !== null
+        ? m0 * (0.65 + (2.35 * sym.bass + 1.15 * sym.beat) * sens)
+        : m0;
+    const gm1 =
+      sym !== null
+        ? m1 * (0.65 + (2.25 * sym.mid + 0.95 * sym.midFlux) * sens)
+        : m1;
+    const gm2 =
+      sym !== null
+        ? m2 * (0.65 + (2.05 * sym.treble + 1.1 * sym.trebleFlux) * sens)
+        : m2;
 
     // Pair (0, 1)
     {
@@ -524,8 +540,8 @@ export class PhysicsEngine {
       const dy = y1 - y0;
       const r2 = Math.max(dx * dx + dy * dy + softEps2, 1e-30);
       const invR3 = gEff / (r2 * Math.sqrt(r2));
-      const f0 = m1 * invR3;
-      const f1 = m0 * invR3;
+      const f0 = gm1 * invR3;
+      const f1 = gm0 * invR3;
       ax0 += dx * f0;
       ay0 += dy * f0;
       ax1 -= dx * f1;
@@ -538,8 +554,8 @@ export class PhysicsEngine {
       const dy = y2 - y0;
       const r2 = Math.max(dx * dx + dy * dy + softEps2, 1e-30);
       const invR3 = gEff / (r2 * Math.sqrt(r2));
-      const f0 = m2 * invR3;
-      const f2 = m0 * invR3;
+      const f0 = gm2 * invR3;
+      const f2 = gm0 * invR3;
       ax0 += dx * f0;
       ay0 += dy * f0;
       ax2 -= dx * f2;
@@ -552,15 +568,16 @@ export class PhysicsEngine {
       const dy = y2 - y1;
       const r2 = Math.max(dx * dx + dy * dy + softEps2, 1e-30);
       const invR3 = gEff / (r2 * Math.sqrt(r2));
-      const f1 = m2 * invR3;
-      const f2 = m1 * invR3;
+      const f1 = gm2 * invR3;
+      const f2 = gm1 * invR3;
       ax1 += dx * f1;
       ay1 += dy * f1;
       ax2 -= dx * f2;
       ay2 -= dy * f2;
     }
 
-    // 3-Band Free Music Motion: Star α (Bass), Star β (Melody/Mids), Star γ (Highs)
+    // Gravity-First 3-Band Music Nudges: gentle tangential/pitch kicks + light cosmic bowl
+    // (Mutual 3-body gravity above drives the real curved Keplerian slingshots & captures!)
     if (sym !== null) {
       const mTot = m0 + m1 + m2;
       if (mTot > 0) {
@@ -569,13 +586,12 @@ export class PhysicsEngine {
         const vcmx = (m0 * state[6] + m1 * state[8] + m2 * state[10]) / mTot;
         const vcmy = (m0 * state[7] + m1 * state[9] + m2 * state[11]) / mTot;
 
-        const sens = Math.max(0.3, Math.min(2.2, sym.sensitivity));
         const overallEnergy = Math.min(
           1,
           sym.bass * 0.45 + sym.mid * 0.35 + sym.treble * 0.2
         );
-        // Gentle cosmic viscosity balances musical drive & settles smoothly on silence
-        const damp = 0.44 + (1 - overallEnergy) * 0.32;
+        // Light damping balances beat energy injection without killing authentic orbital inertia
+        const damp = 0.14 + (1 - overallEnergy) * 0.24;
 
         const mx = [0, 0, 0];
         const my = [0, 0, 0];
@@ -598,40 +614,29 @@ export class PhysicsEngine {
           let aTan = 0;
 
           if (i === 0) {
-            // Star α (Cyan) — BASS / KICK: deep breathing radius + heavy tangential surges
-            const rTarget = 1.05 + 1.55 * sym.bass + 0.55 * sym.beat;
-            aRad =
-              0.78 * (rTarget - r) +
-              1.45 * sym.bassFlux * sens * (r < 2.3 ? 1 : -0.8);
-            aTan =
-              sym.swirlPhase *
-              (0.42 + 2.4 * sym.bass + 1.45 * sym.beat) *
-              sens;
+            // Star α (Cyan — BASS): deep gravitational surges + subtle kick-drum breathing
+            aRad = 0.55 * sym.bassFlux * sens * (r < 2.2 ? 1 : -0.75);
+            aTan = sym.swirlPhase * (0.18 + 0.72 * sym.bass + 0.65 * sym.beat) * sens;
           } else if (i === 1) {
-            // Star β (Gold) — MIDS / MELODY: pitch centroid smoothly bends orbit direction & sweep
-            const rTarget = 1.85 + 1.55 * sym.mid + 0.95 * sym.midCentroid;
+            // Star β (Gold — MELODY/MIDS): pitch centroid smoothly curves orbital spin direction
             const pitchSpin = Math.tanh(
-              sym.midCentroid * 2.1 + 0.38 * sym.swirlPhase
+              sym.midCentroid * 2.2 + 0.35 * sym.swirlPhase
             );
-            aRad =
-              0.85 * (rTarget - r) +
-              1.15 * sym.midFlux * sens * (sym.midCentroid >= 0 ? 1 : -1);
-            aTan =
-              pitchSpin * (0.55 + 2.55 * sym.mid + 1.25 * sym.midFlux) * sens;
+            aRad = 0.48 * sym.midFlux * sens * (sym.midCentroid >= 0 ? 1 : -1);
+            aTan = pitchSpin * (0.2 + 0.85 * sym.mid + 0.55 * sym.midFlux) * sens;
           } else {
-            // Star γ (Rose) — HIGHS / HI-HATS: agile counter-swirl & slingshot dives on percussion
-            const rTarget = 2.4 + 1.55 * sym.treble + 0.65 * sym.trebleFlux;
-            aRad = 0.82 * (rTarget - r) - 1.75 * sym.trebleFlux * sens;
+            // Star γ (Rose — HIGHS): agile counter-slingshot dives on hi-hat/snare hits
+            aRad = -0.8 * sym.trebleFlux * sens;
             aTan =
               -sym.swirlPhase *
-              (0.65 + 3.0 * sym.treble + 1.95 * sym.trebleFlux) *
+              (0.24 + 0.95 * sym.treble + 0.85 * sym.trebleFlux) *
               sens;
           }
 
-          // Soft outer cosmic bowl so stars stay beautifully framed during huge drops
-          if (r > 4.6) {
-            const excess = r - 4.6;
-            aRad -= 0.45 * excess * excess;
+          // Soft outer harmonic containment bowl so wild slingshots curve gracefully back into view
+          if (r > 4.2) {
+            const excess = r - 4.2;
+            aRad -= 0.38 * excess * excess;
           }
 
           const vrx = vxs[i] - vcmx;
@@ -640,7 +645,7 @@ export class PhysicsEngine {
           my[i] = ury * aRad + uty * aTan - damp * vry;
         }
 
-        // Remove net linear momentum drift so barycenter stays pinned dead-center
+        // Subtract net linear acceleration so barycenter stays cleanly anchored
         const acmx = (m0 * mx[0] + m1 * mx[1] + m2 * mx[2]) / mTot;
         const acmy = (m0 * my[0] + m1 * my[1] + m2 * my[2]) / mTot;
 

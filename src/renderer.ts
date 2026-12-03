@@ -22,6 +22,7 @@ import {
 import type { AudioFeatures } from './audio.ts';
 
 export type TrailColorMode = 'body' | 'velocity';
+export type ViewMode = '2d' | 'pov3d';
 
 export interface CameraState {
   /** World X at viewport center */
@@ -30,6 +31,30 @@ export interface CameraState {
   y: number;
   /** Screen CSS pixels per world unit */
   scale: number;
+}
+
+interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface CelestialStar3D {
+  x: number;
+  y: number;
+  z: number;
+  size: number;
+  alpha: number;
+  twinklePhase: number;
+  twinkleSpeed: number;
+  tint: string;
+}
+
+interface DustMote3D {
+  x: number;
+  y: number;
+  z: number;
+  alpha: number;
 }
 
 export type HitTarget =
@@ -56,6 +81,10 @@ export interface RenderOptions {
   starSizeScale: number;
   /** Atmospheric corona & glow multiplier (0.4x - 2.0x) */
   glowIntensity: number;
+  /** 2D Top-Down vs 3D Star-Rider POV */
+  viewMode: ViewMode;
+  /** Which star index (0=α Cyan, 1=β Gold, 2=γ Rose) the 3D POV camera follows */
+  povTargetIndex: 0 | 1 | 2;
 }
 
 interface BackgroundStar {
@@ -180,13 +209,28 @@ export class SpaceRenderer {
   // Smoothed reference speed for velocity-colored trails
   private speedReference = 1.5;
 
-  // Starfield, music ripples, transition veil & shockwave particles
+  // Starfield, 3D celestial sphere, cosmic dust, music ripples, transition veil & shockwave
   private bgStars: BackgroundStar[] = [];
+  private celestialStars3D: CelestialStar3D[] = [];
+  private dustMotes3D: DustMote3D[] = [];
   private shockwaveStartMs: number | null = null;
   private shockwaveSparks: ShockwaveSpark[] = [];
   private beatRipples: BeatRipple[] = [];
   private transitionStartMs: number | null = null;
   private currentStarSizeScale = 1.0;
+
+  // 3D Star-Rider POV Camera basis & user free-look offsets
+  private povPos: Vec3 = { x: 0, y: -3, z: 1.4 };
+  private povForward: Vec3 = { x: 0, y: 1, z: -0.25 };
+  private povRight: Vec3 = { x: 1, y: 0, z: 0 };
+  private povUp: Vec3 = { x: 0, y: 0.25, z: 0.968 };
+  private povSmoothLookDir: Vec2 = { x: 0, y: 1 };
+  private povBankRoll = 0;
+  private povChaseDist = 1.55; // 0.05 (cockpit) .. 6.5 (wide 3D chase)
+  private povYawOffset = 0;
+  private povPitchOffset = 0.24;
+  private povInitialized = false;
+  private povLastVel: Vec2 = { x: 0, y: 0 };
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -196,6 +240,7 @@ export class SpaceRenderer {
     }
     this.ctx = context;
     this.initStarfield(180);
+    this.initCelestial3D(300, 75);
     this.resize();
   }
 
@@ -220,6 +265,224 @@ export class SpaceRenderer {
         tint: tints[Math.floor(rand() * tints.length)],
       });
     }
+  }
+
+  private initCelestial3D(starCount: number, dustCount: number): void {
+    const tints = ['#dbeafe', '#f8fafc', '#fef3c7', '#bae6fd', '#fce7f3', '#ddd6fe'];
+    let seed = 918273;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // Uniform 3D celestial sphere + gentle galactic Milky Way band tilted 30°
+    this.celestialStars3D = [];
+    for (let i = 0; i < starCount; i++) {
+      const inBand = i < starCount * 0.36;
+      let x: number;
+      let y: number;
+      let z: number;
+      if (inBand) {
+        const theta = rand() * Math.PI * 2;
+        const spread = (rand() - 0.5) * 0.32;
+        const bx = Math.cos(theta);
+        const by = Math.sin(theta);
+        const bz = spread;
+        // Tilt galactic band by 32 deg about X axis
+        const cosT = Math.cos(0.56);
+        const sinT = Math.sin(0.56);
+        x = bx;
+        y = by * cosT - bz * sinT;
+        z = by * sinT + bz * cosT;
+      } else {
+        const u = rand() * 2 - 1;
+        const phi = rand() * Math.PI * 2;
+        const s = Math.sqrt(Math.max(0, 1 - u * u));
+        x = s * Math.cos(phi);
+        y = s * Math.sin(phi);
+        z = u;
+      }
+      const len = Math.hypot(x, y, z) || 1;
+      this.celestialStars3D.push({
+        x: x / len,
+        y: y / len,
+        z: z / len,
+        size: inBand ? 0.65 + rand() * 1.35 : 0.75 + rand() * 1.6,
+        alpha: inBand ? 0.25 + rand() * 0.55 : 0.2 + rand() * 0.62,
+        twinklePhase: rand() * Math.PI * 2,
+        twinkleSpeed: 0.5 + rand() * 1.6,
+        tint: tints[Math.floor(rand() * tints.length)],
+      });
+    }
+
+    // 3D local cosmic dust motes wrapping around camera for exhilarating speed sensation
+    this.dustMotes3D = [];
+    for (let i = 0; i < dustCount; i++) {
+      this.dustMotes3D.push({
+        x: (rand() - 0.5) * 12,
+        y: (rand() - 0.5) * 12,
+        z: (rand() - 0.5) * 6,
+        alpha: 0.16 + rand() * 0.35,
+      });
+    }
+  }
+
+  /** Reset 3D POV camera free-look & snap cleanly on next frame */
+  public resetPovCamera(resetOffsets = true): void {
+    this.povInitialized = false;
+    if (resetOffsets) {
+      this.povYawOffset = 0;
+      this.povPitchOffset = 0.24;
+      this.povChaseDist = 1.55;
+      this.povBankRoll = 0;
+    }
+  }
+
+  /** Drag canvas in 3D POV mode to free-look / orbit around the followed star */
+  public orbitPovCamera(dxPx: number, dyPx: number): void {
+    this.povYawOffset -= dxPx * 0.0055;
+    this.povPitchOffset = Math.max(
+      -0.25,
+      Math.min(1.05, this.povPitchOffset + dyPx * 0.0045)
+    );
+  }
+
+  /** Mouse wheel in 3D POV zooms smoothly from cockpit (0.06) to wide 3D chase (6.5) */
+  public zoomPovCamera(zoomFactor: number): void {
+    this.povChaseDist = Math.max(0.06, Math.min(6.5, this.povChaseDist / zoomFactor));
+  }
+
+  /** Update smooth gimbal-stabilized 3D POV camera tracking the chosen star */
+  public updatePovCamera(
+    bodies: readonly BodyState[],
+    targetIndex: 0 | 1 | 2,
+    frameDtSec: number
+  ): void {
+    const target = bodies[targetIndex];
+    const j = (targetIndex + 1) % 3;
+    const k = (targetIndex + 2) % 3;
+    const bj = bodies[j];
+    const bk = bodies[k];
+    const mOthers = Math.max(bj.mass + bk.mass, 1e-6);
+
+    // Center of mass of the OTHER two suns so they sweep cinematically across your windshield
+    const othersX = (bj.mass * bj.x + bk.mass * bk.x) / mOthers;
+    const othersY = (bj.mass * bj.y + bk.mass * bk.y) / mOthers;
+
+    const toOthersX = othersX - target.x;
+    const toOthersY = othersY - target.y;
+    const distOthers = Math.hypot(toOthersX, toOthersY);
+    const dirOthersX = distOthers > 1e-4 ? toOthersX / distOthers : 1;
+    const dirOthersY = distOthers > 1e-4 ? toOthersY / distOthers : 0;
+
+    // Blend 74% toward the other two suns + 26% along star's velocity for thrilling momentum
+    const speed = Math.hypot(target.vx, target.vy);
+    const velDirX = speed > 0.05 ? target.vx / speed : dirOthersX;
+    const velDirY = speed > 0.05 ? target.vy / speed : dirOthersY;
+
+    let rawLookX = dirOthersX * 0.74 + velDirX * 0.26;
+    let rawLookY = dirOthersY * 0.74 + velDirY * 0.26;
+    const rawLen = Math.hypot(rawLookX, rawLookY);
+    if (rawLen > 1e-4) {
+      rawLookX /= rawLen;
+      rawLookY /= rawLen;
+    } else {
+      rawLookX = dirOthersX;
+      rawLookY = dirOthersY;
+    }
+
+    if (!this.povInitialized) {
+      this.povSmoothLookDir = { x: rawLookX, y: rawLookY };
+      this.povLastVel = { x: target.vx, y: target.vy };
+      this.povBankRoll = 0;
+    } else {
+      const lookLerp = 1 - Math.exp(-3.6 * frameDtSec);
+      this.povSmoothLookDir.x += (rawLookX - this.povSmoothLookDir.x) * lookLerp;
+      this.povSmoothLookDir.y += (rawLookY - this.povSmoothLookDir.y) * lookLerp;
+      const sl = Math.hypot(this.povSmoothLookDir.x, this.povSmoothLookDir.y) || 1;
+      this.povSmoothLookDir.x /= sl;
+      this.povSmoothLookDir.y /= sl;
+    }
+
+    // Apply user free-look yaw offset around Z axis
+    const cosY = Math.cos(this.povYawOffset);
+    const sinY = Math.sin(this.povYawOffset);
+    const flatFwdX = this.povSmoothLookDir.x * cosY - this.povSmoothLookDir.y * sinY;
+    const flatFwdY = this.povSmoothLookDir.x * sinY + this.povSmoothLookDir.y * cosY;
+
+    // Scale chase distance slightly for larger orbits (like Tatooine / Sun-Planet-Moon)
+    const scaleBoost = Math.max(1, Math.min(2.6, distOthers * 0.28));
+    const effectiveDist = this.povChaseDist * scaleBoost;
+    const camHeight =
+      (0.14 + effectiveDist * (0.28 + Math.max(-0.15, this.povPitchOffset * 0.75)));
+
+    const desiredPos: Vec3 = {
+      x: target.x - flatFwdX * effectiveDist,
+      y: target.y - flatFwdY * effectiveDist,
+      z: Math.max(0.08, camHeight),
+    };
+
+    // Aim point slightly ahead of the followed star toward the other two suns
+    const lookAhead = Math.max(0.9, distOthers * 0.55);
+    const aimPoint: Vec3 = {
+      x: target.x + flatFwdX * lookAhead,
+      y: target.y + flatFwdY * lookAhead,
+      z: -0.05 - this.povPitchOffset * 0.22,
+    };
+
+    if (!this.povInitialized) {
+      this.povPos = { ...desiredPos };
+      this.povInitialized = true;
+    } else {
+      // Smooth glide when switching stars mid-flight, responsive tracking during slingshots
+      const posLerp = 1 - Math.exp(-7.5 * frameDtSec);
+      this.povPos.x += (desiredPos.x - this.povPos.x) * posLerp;
+      this.povPos.y += (desiredPos.y - this.povPos.y) * posLerp;
+      this.povPos.z += (desiredPos.z - this.povPos.z) * posLerp;
+    }
+
+    // Compute subtle cinematic banking roll from lateral acceleration
+    const dvx = (target.vx - this.povLastVel.x) / Math.max(frameDtSec, 0.004);
+    const dvy = (target.vy - this.povLastVel.y) / Math.max(frameDtSec, 0.004);
+    this.povLastVel = { x: target.vx, y: target.vy };
+    const lateralAcc = flatFwdX * dvy - flatFwdY * dvx;
+    const targetBank = Math.max(-0.24, Math.min(0.24, -lateralAcc * 0.028));
+    this.povBankRoll += (targetBank - this.povBankRoll) * (1 - Math.exp(-4.5 * frameDtSec));
+
+    // Build orthonormal camera basis (Forward, Right, Up) with bank roll
+    const fx = aimPoint.x - this.povPos.x;
+    const fy = aimPoint.y - this.povPos.y;
+    const fz = aimPoint.z - this.povPos.z;
+    const fLen = Math.hypot(fx, fy, fz) || 1;
+    const F: Vec3 = { x: fx / fLen, y: fy / fLen, z: fz / fLen };
+
+    // World up = (0, 0, 1); Right = normalize(F x WorldUp)
+    let rx = F.y;
+    let ry = -F.x;
+    let rz = 0;
+    const rLen = Math.hypot(rx, ry) || 1;
+    rx /= rLen;
+    ry /= rLen;
+
+    // Base camera Up = Right x F
+    const ux = ry * F.z - rz * F.y;
+    const uy = rz * F.x - rx * F.z;
+    const uz = rx * F.y - ry * F.x;
+
+    // Apply banking roll around Forward axis
+    const cb = Math.cos(this.povBankRoll);
+    const sb = Math.sin(this.povBankRoll);
+    this.povForward = F;
+    this.povRight = {
+      x: rx * cb + ux * sb,
+      y: ry * cb + uy * sb,
+      z: rz * cb + uz * sb,
+    };
+    this.povUp = {
+      x: ux * cb - rx * sb,
+      y: uy * cb - ry * sb,
+      z: uz * cb - rz * sb,
+    };
   }
 
   public resize(): void {
@@ -515,6 +778,32 @@ export class SpaceRenderer {
 
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
+
+    if (options.viewMode === 'pov3d') {
+      this.renderPov3D(
+        ctx,
+        bodies,
+        telemetry,
+        endState,
+        options,
+        nowMs,
+        audio,
+        symphonyActive
+      );
+      // Transition fade veil also applies cleanly in 3D POV
+      if (this.transitionStartMs !== null) {
+        const dt = (nowMs - this.transitionStartMs) * 0.001;
+        if (dt < 0.48) {
+          const veilAlpha = Math.pow(1 - dt / 0.48, 2) * 0.72;
+          ctx.fillStyle = `rgba(3, 6, 15, ${veilAlpha.toFixed(3)})`;
+          ctx.fillRect(0, 0, this.width, this.height);
+        } else {
+          this.transitionStartMs = null;
+        }
+      }
+      ctx.restore();
+      return;
+    }
 
     // 1. Deep-space background gradient & audio-shimmered starfield
     this.drawBackground(ctx, nowMs, audio);
@@ -1355,6 +1644,714 @@ export class SpaceRenderer {
       ctx.fillText(lines[i], bx + paddingX, by + paddingY + i * lineH);
     }
 
+    ctx.restore();
+  }
+
+  // ==========================================================================
+  // 3D STAR-RIDER POV PERSPECTIVE RENDERER
+  // ==========================================================================
+
+  private getPovFocalLength(): number {
+    // 64° vertical FOV for dramatic cinema-scale 3D perspective
+    return (this.height * 0.5) / Math.tan((64 * Math.PI) / 360);
+  }
+
+  private worldToCam3D(wx: number, wy: number, wz: number): Vec3 {
+    const dx = wx - this.povPos.x;
+    const dy = wy - this.povPos.y;
+    const dz = wz - this.povPos.z;
+    return {
+      x: dx * this.povRight.x + dy * this.povRight.y + dz * this.povRight.z,
+      y: dx * this.povUp.x + dy * this.povUp.y + dz * this.povUp.z,
+      z: dx * this.povForward.x + dy * this.povForward.y + dz * this.povForward.z,
+    };
+  }
+
+  private project3D(
+    wx: number,
+    wy: number,
+    wz: number
+  ): { sx: number; sy: number; zc: number } | null {
+    const c = this.worldToCam3D(wx, wy, wz);
+    if (c.z <= 0.08) return null;
+    const f = this.getPovFocalLength();
+    return {
+      sx: this.width * 0.5 + (c.x / c.z) * f,
+      sy: this.height * 0.5 - (c.y / c.z) * f,
+      zc: c.z,
+    };
+  }
+
+  /** Project a 3D world segment with exact near-plane clipping (zNear = 0.08) */
+  private clipAndProjectSegment(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number
+  ): { x0: number; y0: number; x1: number; y1: number; avgZ: number } | null {
+    const zNear = 0.08;
+    const ca = this.worldToCam3D(ax, ay, az);
+    const cb = this.worldToCam3D(bx, by, bz);
+
+    if (ca.z <= zNear && cb.z <= zNear) return null;
+
+    let x0 = ca.x;
+    let y0 = ca.y;
+    let z0 = ca.z;
+    let x1 = cb.x;
+    let y1 = cb.y;
+    let z1 = cb.z;
+
+    if (z0 <= zNear) {
+      const t = (zNear - z0) / (z1 - z0);
+      x0 = x0 + (x1 - x0) * t;
+      y0 = y0 + (y1 - y0) * t;
+      z0 = zNear;
+    } else if (z1 <= zNear) {
+      const t = (zNear - z1) / (z0 - z1);
+      x1 = x1 + (x0 - x1) * t;
+      y1 = y1 + (y0 - y1) * t;
+      z1 = zNear;
+    }
+
+    const f = this.getPovFocalLength();
+    const hw = this.width * 0.5;
+    const hh = this.height * 0.5;
+    return {
+      x0: hw + (x0 / z0) * f,
+      y0: hh - (y0 / z0) * f,
+      x1: hw + (x1 / z1) * f,
+      y1: hh - (y1 / z1) * f,
+      avgZ: (z0 + z1) * 0.5,
+    };
+  }
+
+  private renderPov3D(
+    ctx: CanvasRenderingContext2D,
+    bodies: readonly BodyState[],
+    telemetry: Telemetry,
+    endState: EndState,
+    options: RenderOptions,
+    nowMs: number,
+    audio?: AudioFeatures,
+    symphonyActive = false
+  ): void {
+    const targetBody = bodies[options.povTargetIndex];
+
+    // 1. 3D Deep Space Skybox + Rotating Celestial Sphere Starfield
+    this.drawPov3DBackground(ctx, targetBody, nowMs, audio);
+
+    // 2. 3D Perspective Orbital Horizon Grid (anchored beneath orbital plane at z = -0.35)
+    if (options.showGrid) {
+      this.drawPov3DGrid(ctx);
+    }
+
+    // 3. 3D Escape Horizon Ring (R = 18)
+    if (options.showEscapeHorizon) {
+      this.drawPov3DRing(
+        ctx,
+        telemetry.barycenter.x,
+        telemetry.barycenter.y,
+        0,
+        ESCAPE_RADIUS,
+        'rgba(244, 63, 94, 0.28)',
+        1.4
+      );
+    }
+
+    // 4. 3D Beat Ripples radiating flat across the orbital plane
+    if (this.beatRipples.length > 0) {
+      this.drawPov3DBeatRipples(ctx, nowMs);
+    }
+
+    // 5. 3D Perspective Orbital Trails (near-plane clipped + depth-scaled width)
+    if (options.trailLength > 0) {
+      this.drawPov3DTrails(
+        ctx,
+        bodies,
+        options.trailLength,
+        options.trailColorMode,
+        audio,
+        symphonyActive
+      );
+    }
+
+    // 6. 3D Rushing Cosmic Dust / Velocity Streaks
+    this.drawPov3DDust(ctx, targetBody, audio);
+
+    // 7. 3D Barycenter Beacon
+    if (options.showBarycenter) {
+      this.drawPov3DBarycenter(ctx, telemetry.barycenter);
+    }
+
+    // 8. Depth-Sorted (Back-to-Front) 3D Volumetric Glowing Stars
+    this.drawPov3DStars(ctx, bodies, options, endState, nowMs, audio, symphonyActive);
+
+    // 9. 3D End-State Effects (Shockwave / Escape Highlight)
+    if (endState !== null) {
+      this.drawPov3DEndEffects(ctx, bodies, endState, nowMs);
+    }
+
+    // 10. Subtle Cockpit Color Aura matching the Star You Are Riding
+    this.drawPov3DCockpitRim(ctx, targetBody, audio);
+  }
+
+  private drawPov3DBackground(
+    ctx: CanvasRenderingContext2D,
+    targetBody: BodyState,
+    nowMs: number,
+    audio?: AudioFeatures
+  ): void {
+    const cx = this.width * 0.5;
+    const cy = this.height * 0.5;
+    const maxR = Math.hypot(cx, cy);
+
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxR);
+    grad.addColorStop(0, '#070e1f');
+    grad.addColorStop(0.55, '#030712');
+    grad.addColorStop(1, '#010308');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Subtle atmospheric hue matching your followed star + music bass
+    const [tr, tg, tb] = hexToRgb(targetBody.color);
+    const nebAlpha = audio?.active
+      ? Math.min(0.2, 0.05 + audio.bass * 0.1 + audio.beat * 0.07)
+      : 0.045;
+    const neb = ctx.createRadialGradient(cx, this.height * 0.65, 0, cx, cy, maxR * 0.85);
+    neb.addColorStop(0, `rgba(${tr}, ${tg}, ${tb}, ${nebAlpha.toFixed(3)})`);
+    neb.addColorStop(0.5, `rgba(99, 102, 241, ${(nebAlpha * 0.35).toFixed(3)})`);
+    neb.addColorStop(1, 'rgba(2, 4, 12, 0)');
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Project 3D celestial sphere stars using camera rotation basis only
+    const f = this.getPovFocalLength();
+    const tSec = nowMs * 0.001;
+    const trebleBoost = audio?.active ? 1 + audio.treble * 1.15 : 1;
+
+    for (let i = 0; i < this.celestialStars3D.length; i++) {
+      const s = this.celestialStars3D[i];
+      const cz = s.x * this.povForward.x + s.y * this.povForward.y + s.z * this.povForward.z;
+      if (cz <= 0.1) continue;
+
+      const cxp = s.x * this.povRight.x + s.y * this.povRight.y + s.z * this.povRight.z;
+      const cyp = s.x * this.povUp.x + s.y * this.povUp.y + s.z * this.povUp.z;
+      const sx = cx + (cxp / cz) * f;
+      const sy = cy - (cyp / cz) * f;
+
+      if (sx < -4 || sx > this.width + 4 || sy < -4 || sy > this.height + 4) continue;
+
+      const twinkle = 0.72 + 0.28 * Math.sin(tSec * s.twinkleSpeed + s.twinklePhase);
+      ctx.globalAlpha = Math.min(0.95, s.alpha * twinkle * trebleBoost);
+      ctx.fillStyle = s.tint;
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.size * (audio?.active ? 1 + audio.treble * 0.35 : 1), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawPov3DGrid(ctx: CanvasRenderingContext2D): void {
+    // Grounded 3D reference plane just below the orbital plane (z = -0.35)
+    const gridZ = -0.35;
+    const step = 1.5;
+    const halfSpan = 16;
+    const baseX = Math.round(this.povPos.x / step) * step;
+    const baseY = Math.round(this.povPos.y / step) * step;
+
+    ctx.save();
+    ctx.lineWidth = 1;
+
+    // Draw finely subdivided segments so distance fog fades smoothly to the horizon
+    const subStep = 3.0;
+    for (let gx = baseX - halfSpan; gx <= baseX + halfSpan; gx += step) {
+      const isAxis = Math.abs(gx) < 0.01;
+      for (let gy = baseY - halfSpan; gy < baseY + halfSpan; gy += subStep) {
+        const seg = this.clipAndProjectSegment(gx, gy, gridZ, gx, gy + subStep, gridZ);
+        if (!seg) continue;
+        const fade = Math.max(0, 1 - seg.avgZ / 22);
+        if (fade <= 0.02) continue;
+        ctx.strokeStyle = isAxis
+          ? `rgba(148, 163, 184, ${(fade * 0.22).toFixed(3)})`
+          : `rgba(148, 163, 184, ${(fade * 0.1).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(seg.x0, seg.y0);
+        ctx.lineTo(seg.x1, seg.y1);
+        ctx.stroke();
+      }
+    }
+
+    for (let gy = baseY - halfSpan; gy <= baseY + halfSpan; gy += step) {
+      const isAxis = Math.abs(gy) < 0.01;
+      for (let gx = baseX - halfSpan; gx < baseX + halfSpan; gx += subStep) {
+        const seg = this.clipAndProjectSegment(gx, gy, gridZ, gx + subStep, gy, gridZ);
+        if (!seg) continue;
+        const fade = Math.max(0, 1 - seg.avgZ / 22);
+        if (fade <= 0.02) continue;
+        ctx.strokeStyle = isAxis
+          ? `rgba(148, 163, 184, ${(fade * 0.22).toFixed(3)})`
+          : `rgba(148, 163, 184, ${(fade * 0.1).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(seg.x0, seg.y0);
+        ctx.lineTo(seg.x1, seg.y1);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawPov3DRing(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    strokeStyle: string,
+    lineWidth: number
+  ): void {
+    const segs = 64;
+    ctx.save();
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const proj = this.clipAndProjectSegment(
+        cx + Math.cos(a0) * radius,
+        cy + Math.sin(a0) * radius,
+        cz,
+        cx + Math.cos(a1) * radius,
+        cy + Math.sin(a1) * radius,
+        cz
+      );
+      if (!proj) continue;
+      ctx.moveTo(proj.x0, proj.y0);
+      ctx.lineTo(proj.x1, proj.y1);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawPov3DBeatRipples(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    const duration = 1.35;
+    for (let i = this.beatRipples.length - 1; i >= 0; i--) {
+      const rip = this.beatRipples[i];
+      const t = ((nowMs - rip.bornMs) * 0.001) / duration;
+      if (t >= 1) {
+        this.beatRipples.splice(i, 1);
+        continue;
+      }
+      const eased = 1 - Math.pow(1 - t, 2.4);
+      const radiusWorld = 0.25 + eased * 6.5 * rip.strength;
+      const alpha = Math.pow(1 - t, 1.7) * 0.34 * rip.strength;
+      this.drawPov3DRing(
+        ctx,
+        rip.originWorld.x,
+        rip.originWorld.y,
+        0,
+        radiusWorld,
+        `rgba(${rip.rgb}, ${alpha.toFixed(3)})`,
+        Math.max(0.8, 2.4 * (1 - t * 0.6))
+      );
+    }
+  }
+
+  private drawPov3DTrails(
+    ctx: CanvasRenderingContext2D,
+    bodies: readonly BodyState[],
+    trailLength: number,
+    mode: TrailColorMode,
+    audio?: AudioFeatures,
+    symphonyActive = false
+  ): void {
+    const perStarBand = audio?.active ? [audio.bass, audio.mid, audio.treble] : [0, 0, 0];
+    const vRef = Math.max(this.speedReference, 0.5);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    for (let bIdx = 0; bIdx < 3; bIdx++) {
+      const buf = this.trails[bIdx];
+      const totalPts = Math.min(buf.count, trailLength);
+      if (totalPts < 2) continue;
+
+      const starEnergy = symphonyActive ? perStarBand[bIdx] : audio?.active ? audio.mid : 0;
+      const widthBoost = audio?.active
+        ? 1 + starEnergy * 0.65 + (bIdx === 0 || !symphonyActive ? audio.beat * 0.28 : 0)
+        : 1;
+      const alphaBoost = audio?.active ? 1 + starEnergy * 0.16 : 1;
+
+      const oldestOffset = buf.count - totalPts;
+      const startRing =
+        (buf.head - buf.count + oldestOffset + MAX_TRAIL_CAPACITY * 2) %
+        MAX_TRAIL_CAPACITY;
+      const [br, bg, bb] = hexToRgb(bodies[bIdx].color);
+
+      // Adaptive stride keeps 3D trail projection silky at 60fps even at 4000 pts
+      const maxDrawableSegs = 260;
+      const stride = Math.max(1, Math.floor((totalPts - 1) / maxDrawableSegs));
+      const segsTotal = totalPts - 1;
+
+      for (let s = 0; s < segsTotal; s += stride) {
+        const sNext = Math.min(segsTotal, s + stride);
+        const idx0 = (startRing + s) % MAX_TRAIL_CAPACITY;
+        const idx1 = (startRing + sNext) % MAX_TRAIL_CAPACITY;
+
+        const seg = this.clipAndProjectSegment(
+          buf.xs[idx0],
+          buf.ys[idx0],
+          0,
+          buf.xs[idx1],
+          buf.ys[idx1],
+          0
+        );
+        if (!seg) continue;
+
+        const frac = (s + sNext) / (2 * segsTotal);
+        const depthScale = Math.max(0.55, Math.min(4.2, 2.2 / Math.max(seg.avgZ, 0.35)));
+        const fog = Math.max(0.18, Math.min(1, 1.15 - seg.avgZ / 26));
+        const alpha = Math.min(0.96, (0.04 + Math.pow(frac, 1.55) * 0.86) * alphaBoost * fog);
+        const lineW = Math.min(11, (0.65 + frac * 1.65) * depthScale * widthBoost);
+
+        let r = br;
+        let g = bg;
+        let b = bb;
+        if (mode === 'velocity') {
+          const normSpeed = Math.min(1, buf.speeds[idx1] / vRef);
+          [r, g, b] = velocityColorRgb(normSpeed);
+        }
+
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = lineW;
+        ctx.beginPath();
+        ctx.moveTo(seg.x0, seg.y0);
+        ctx.lineTo(seg.x1, seg.y1);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawPov3DDust(
+    ctx: CanvasRenderingContext2D,
+    targetBody: BodyState,
+    audio?: AudioFeatures
+  ): void {
+    const speed = Math.hypot(targetBody.vx, targetBody.vy);
+    const streakScale = Math.min(0.32, 0.03 + speed * 0.045 + (audio?.active ? audio.beat * 0.05 : 0));
+    const boxXY = 12;
+    const boxZ = 6;
+    const halfXY = boxXY * 0.5;
+    const halfZ = boxZ * 0.5;
+
+    const wrap = (val: number, center: number, span: number, half: number) => {
+      let d = (val - center + half) % span;
+      if (d < 0) d += span;
+      return center - half + d;
+    };
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.1;
+
+    for (let i = 0; i < this.dustMotes3D.length; i++) {
+      const m = this.dustMotes3D[i];
+      const wx = wrap(m.x, this.povPos.x, boxXY, halfXY);
+      const wy = wrap(m.y, this.povPos.y, boxXY, halfXY);
+      const wz = wrap(m.z, this.povPos.z, boxZ, halfZ);
+
+      const seg = this.clipAndProjectSegment(
+        wx,
+        wy,
+        wz,
+        wx - targetBody.vx * streakScale,
+        wy - targetBody.vy * streakScale,
+        wz
+      );
+      if (!seg) continue;
+
+      const fade = Math.max(0, 1 - seg.avgZ / 8.5);
+      if (fade <= 0.03) continue;
+
+      ctx.strokeStyle = `rgba(226, 232, 240, ${(m.alpha * fade).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(seg.x0, seg.y0);
+      ctx.lineTo(seg.x1, seg.y1);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawPov3DBarycenter(ctx: CanvasRenderingContext2D, cm: Vec2): void {
+    const proj = this.project3D(cm.x, cm.y, 0);
+    if (!proj) return;
+    const arm = 7;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(proj.sx - arm, proj.sy);
+    ctx.lineTo(proj.sx + arm, proj.sy);
+    ctx.moveTo(proj.sx, proj.sy - arm);
+    ctx.lineTo(proj.sx, proj.sy + arm);
+    ctx.stroke();
+
+    ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.72)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('CM', proj.sx + 6, proj.sy + 5);
+    ctx.restore();
+  }
+
+  private drawPov3DStars(
+    ctx: CanvasRenderingContext2D,
+    bodies: readonly BodyState[],
+    options: RenderOptions,
+    endState: EndState,
+    nowMs: number,
+    audio?: AudioFeatures,
+    symphonyActive = false
+  ): void {
+    const f = this.getPovFocalLength();
+    const bandLabels = ['BASS', 'MID', 'HIGH'];
+
+    // Project and depth-sort stars back-to-front so closer suns naturally eclipse distant ones
+    const projected: Array<{
+      index: number;
+      body: BodyState;
+      sx: number;
+      sy: number;
+      zc: number;
+    }> = [];
+
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      const p = this.project3D(b.x, b.y, 0);
+      if (!p) continue;
+      projected.push({ index: i, body: b, sx: p.sx, sy: p.sy, zc: p.zc });
+    }
+
+    projected.sort((a, b) => b.zc - a.zc);
+
+    ctx.save();
+
+    for (const item of projected) {
+      const { index: i, body: b, sx, sy, zc } = item;
+      const [cr, cg, cb] = hexToRgb(b.color);
+      const isFollowed = i === options.povTargetIndex;
+
+      // If user zooms right into first-person cockpit (<0.28), fade followed star core so it won't block view
+      const cockpitFade =
+        isFollowed && this.povChaseDist < 0.3
+          ? Math.max(0.08, (this.povChaseDist - 0.06) / 0.24)
+          : 1;
+
+      let starBand = 0;
+      let starFlux = 0;
+      if (audio?.active) {
+        if (symphonyActive) {
+          starBand = i === 0 ? audio.bass : i === 1 ? audio.mid : audio.treble;
+          starFlux =
+            i === 0
+              ? Math.max(audio.beat, audio.bassFlux)
+              : i === 1
+                ? audio.midFlux
+                : audio.trebleFlux;
+        } else {
+          starBand = audio.bass;
+          starFlux = audio.beat;
+        }
+      }
+
+      const audioPulse = audio?.active ? 1 + starBand * 0.55 + starFlux * 0.45 : 1;
+      const corePulse = audio?.active ? 1 + starBand * 0.18 + starFlux * 0.14 : 1;
+
+      // Perspective apparent angular radius scales inversely with depth zc
+      const worldVisRadius =
+        Math.max(b.radius * 1.4, 0.085 * Math.cbrt(Math.max(b.mass, 0.08))) *
+        options.starSizeScale *
+        corePulse;
+      const rCore = Math.max(3.5, Math.min(130, (worldVisRadius * f) / zc));
+
+      ctx.globalAlpha = cockpitFade;
+
+      // Massive volumetric atmospheric corona
+      const glowRadius = Math.min(
+        this.height * 0.75,
+        rCore * (3.6 + Math.min(1.6, Math.cbrt(b.mass) * 0.45)) * options.glowIntensity * audioPulse
+      );
+      const corona = ctx.createRadialGradient(sx, sy, rCore * 0.12, sx, sy, glowRadius);
+      corona.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+      corona.addColorStop(0.22, `rgba(${cr}, ${cg}, ${cb}, 0.78)`);
+      corona.addColorStop(0.54, `rgba(${cr}, ${cg}, ${cb}, 0.24)`);
+      corona.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+
+      ctx.fillStyle = corona;
+      ctx.beginPath();
+      ctx.arc(sx, sy, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cinematic horizontal anamorphic lens flare when another sun sweeps close by!
+      if (!isFollowed && rCore > 14) {
+        const flareW = Math.min(this.width * 0.55, rCore * 7.5 * options.glowIntensity);
+        const flareAlpha = Math.min(0.42, (rCore - 14) / 85);
+        const flareGrad = ctx.createLinearGradient(sx - flareW, sy, sx + flareW, sy);
+        flareGrad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+        flareGrad.addColorStop(0.5, `rgba(${Math.min(255, cr + 70)}, ${Math.min(255, cg + 70)}, ${Math.min(255, cb + 70)}, ${flareAlpha.toFixed(3)})`);
+        flareGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+        ctx.strokeStyle = flareGrad;
+        ctx.lineWidth = Math.max(1.5, rCore * 0.16);
+        ctx.beginPath();
+        ctx.moveTo(sx - flareW, sy);
+        ctx.lineTo(sx + flareW, sy);
+        ctx.stroke();
+      }
+
+      // Diffraction cross-spikes on bright/heavy suns or sharp beat peaks
+      if (b.mass >= 4 || rCore > 18 || (audio?.active && starFlux > 0.34)) {
+        const spikeLen = Math.min(240, rCore * 2.7 * options.glowIntensity * audioPulse);
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, 0.42)`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(sx - spikeLen, sy);
+        ctx.lineTo(sx + spikeLen, sy);
+        ctx.moveTo(sx, sy - spikeLen);
+        ctx.lineTo(sx, sy + spikeLen);
+        ctx.stroke();
+      }
+
+      // Luminous 3D-shaded spherical sun photosphere
+      const coreGrad = ctx.createRadialGradient(
+        sx - rCore * 0.25,
+        sy - rCore * 0.25,
+        rCore * 0.06,
+        sx,
+        sy,
+        rCore
+      );
+      coreGrad.addColorStop(0, '#ffffff');
+      coreGrad.addColorStop(
+        0.58,
+        `rgb(${Math.min(255, cr + 55)}, ${Math.min(255, cg + 55)}, ${Math.min(255, cb + 55)})`
+      );
+      coreGrad.addColorStop(1, b.color);
+
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rCore, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle tag above each sun (and highlight escaped star if applicable)
+      if (cockpitFade > 0.35 && rCore < 110) {
+        const isEscaped = endState?.type === 'escape' && endState.escapedIndex === i;
+        ctx.font = '600 11px "JetBrains Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = isEscaped ? '#fb7185' : 'rgba(248, 250, 252, 0.85)';
+        const label = isEscaped
+          ? `ESCAPED · ${b.symbol}`
+          : symphonyActive && audio?.active
+            ? `${b.symbol} · ${bandLabels[i]}`
+            : isFollowed
+              ? `${b.symbol} · POV`
+              : b.symbol;
+        ctx.fillText(label, sx, sy - rCore - 7);
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    // Keep unused nowMs referenced cleanly for subtle future pulse extensions
+    void nowMs;
+    ctx.restore();
+  }
+
+  private drawPov3DEndEffects(
+    ctx: CanvasRenderingContext2D,
+    bodies: readonly BodyState[],
+    endState: NonNullable<EndState>,
+    nowMs: number
+  ): void {
+    if (endState.type === 'collision') {
+      const p = this.project3D(endState.impactPoint.x, endState.impactPoint.y, 0);
+      const elapsedSec =
+        this.shockwaveStartMs !== null ? (nowMs - this.shockwaveStartMs) * 0.001 : 0;
+
+      // 3D shockwave ring expanding across the orbital plane
+      if (elapsedSec < 1.8) {
+        const t = elapsedSec / 1.8;
+        const rWorld = 0.1 + (1 - Math.pow(1 - t, 3)) * 3.8;
+        const alpha = Math.pow(1 - t, 1.5) * 0.9;
+        this.drawPov3DRing(
+          ctx,
+          endState.impactPoint.x,
+          endState.impactPoint.y,
+          0,
+          rWorld,
+          `rgba(255, 240, 200, ${alpha.toFixed(3)})`,
+          3.2 * (1 - t * 0.6)
+        );
+      }
+
+      if (p && elapsedSec < 0.7) {
+        const flashAlpha = Math.pow(1 - elapsedSec / 0.7, 2);
+        const flashR = 24 + elapsedSec * 150;
+        const grad = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, flashR);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${flashAlpha.toFixed(3)})`);
+        grad.addColorStop(0.5, `rgba(251, 191, 36, ${(flashAlpha * 0.6).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, flashR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (endState.type === 'escape') {
+      const [j, k] = endState.binaryIndices;
+      const seg = this.clipAndProjectSegment(
+        bodies[j].x,
+        bodies[j].y,
+        0,
+        bodies[k].x,
+        bodies[k].y,
+        0
+      );
+      if (seg) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.6)';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(seg.x0, seg.y0);
+        ctx.lineTo(seg.x1, seg.y1);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  private drawPov3DCockpitRim(
+    ctx: CanvasRenderingContext2D,
+    targetBody: BodyState,
+    audio?: AudioFeatures
+  ): void {
+    const [r, g, b] = hexToRgb(targetBody.color);
+    const pulse = audio?.active ? 1 + audio.beat * 0.5 : 1;
+
+    ctx.save();
+    // Soft colored starlight aura along the bottom edge so you feel which star you are riding
+    const rimGrad = ctx.createLinearGradient(0, this.height, 0, this.height - 135);
+    rimGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.28, 0.14 * pulse).toFixed(3)})`);
+    rimGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = rimGrad;
+    ctx.fillRect(0, this.height - 135, this.width, 135);
     ctx.restore();
   }
 }

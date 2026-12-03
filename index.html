@@ -19,6 +19,13 @@
         </div>
       </div>
 
+      <!-- Top-Center Subtle 3D POV Riding Badge (only shown in 3D POV) -->
+      <div id="pov-badge" class="pov-badge glass-panel hidden" aria-live="polite">
+        <span id="pov-badge-dot" class="pov-badge-dot"></span>
+        <span id="pov-badge-text">3D POV · FOLLOWING α CYAN</span>
+        <span class="pov-badge-hint">Drag to look · Scroll cockpit/chase</span>
+      </div>
+
       <!-- =================================================================
            SCREENSAVER MINIMAL FLOATING PILL (Default Landing UI)
            ================================================================= -->
@@ -46,6 +53,43 @@
         <div class="ss-transport-group">
           <button id="btn-ss-play" class="ss-icon-btn" type="button" title="Pause / Resume (Space)">⏸</button>
           <button id="btn-ss-reset" class="ss-icon-btn" type="button" title="Reset Orbit (R)">↺</button>
+        </div>
+
+        <span class="ss-divider" aria-hidden="true"></span>
+
+        <!-- 3D Star-Rider POV Toggle & Color Picker -->
+        <div class="ss-pov-group" id="ss-pov-group">
+          <button
+            id="btn-ss-pov"
+            class="ss-pill-btn ss-pov-toggle"
+            type="button"
+            title="Toggle 3D Star-Rider POV Camera (V)"
+          >
+            <span>3D POV</span>
+          </button>
+          <div class="pov-color-dots" id="ss-pov-colors" aria-label="Choose Star Color to Follow in 3D">
+            <button
+              class="pov-dot pov-dot-0"
+              data-pov-index="0"
+              type="button"
+              title="Follow Star α (Cyan) in 3D POV (1)"
+              aria-label="Follow Cyan Star Alpha"
+            ></button>
+            <button
+              class="pov-dot pov-dot-1"
+              data-pov-index="1"
+              type="button"
+              title="Follow Star β (Gold) in 3D POV (2)"
+              aria-label="Follow Gold Star Beta"
+            ></button>
+            <button
+              class="pov-dot pov-dot-2"
+              data-pov-index="2"
+              type="button"
+              title="Follow Star γ (Rose) in 3D POV (3)"
+              aria-label="Follow Rose Star Gamma"
+            ></button>
+          </div>
         </div>
 
         <span class="ss-divider" aria-hidden="true"></span>
@@ -365,6 +409,29 @@
             />
           </div>
 
+          <div class="inline-control-row">
+            <span class="control-sublabel">Camera Perspective</span>
+            <div class="segmented" id="lab-view-mode-group">
+              <button class="seg-btn active" data-view="2d" type="button">2D Top-Down</button>
+              <button class="seg-btn" data-view="pov3d" type="button">3D POV</button>
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Follow Star (3D)</span>
+            <div class="pov-star-pills" id="lab-pov-target-group">
+              <button class="pov-star-pill active" data-pov-index="0" type="button">
+                <i class="orb-0"></i>α Cyan
+              </button>
+              <button class="pov-star-pill" data-pov-index="1" type="button">
+                <i class="orb-1"></i>β Gold
+              </button>
+              <button class="pov-star-pill" data-pov-index="2" type="button">
+                <i class="orb-2"></i>γ Rose
+              </button>
+            </div>
+          </div>
+
           <div class="momentum-row">
             <label class="toggle-label" title="Keep net linear momentum strictly zero whenever editing velocities or masses">
               <input id="toggle-zero-momentum" type="checkbox" checked />
@@ -446,6 +513,29 @@
             <div class="segmented" id="trail-mode-group">
               <button class="seg-btn active" data-mode="body" type="button">Star Hue</button>
               <button class="seg-btn" data-mode="velocity" type="button">Velocity</button>
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Camera Perspective</span>
+            <div class="segmented" id="lab-view-mode-group">
+              <button class="seg-btn active" data-view="2d" type="button">2D Top-Down</button>
+              <button class="seg-btn" data-view="pov3d" type="button">3D POV</button>
+            </div>
+          </div>
+
+          <div class="inline-control-row">
+            <span class="control-sublabel">Follow Star (3D)</span>
+            <div class="pov-star-pills" id="lab-pov-target-group">
+              <button class="pov-star-pill active" data-pov-index="0" type="button">
+                <i class="orb-0"></i>α Cyan
+              </button>
+              <button class="pov-star-pill" data-pov-index="1" type="button">
+                <i class="orb-1"></i>β Gold
+              </button>
+              <button class="pov-star-pill" data-pov-index="2" type="button">
+                <i class="orb-2"></i>γ Rose
+              </button>
             </div>
           </div>
 

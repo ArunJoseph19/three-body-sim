@@ -134,10 +134,164 @@ body,
 }
 
 .ss-orbit-group,
-.ss-transport-group {
+.ss-transport-group,
+.ss-pov-group {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+.ss-pov-group {
+  gap: 6px;
+}
+
+.ss-pov-toggle.is-pov-active {
+  color: #e0f2fe;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(99, 102, 241, 0.26));
+  border-color: rgba(56, 189, 248, 0.58);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.24);
+}
+
+.pov-color-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.pov-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(15, 23, 42, 0.9);
+  cursor: pointer;
+  opacity: 0.55;
+  transform: scale(0.9);
+  transition: transform 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.pov-dot:hover {
+  opacity: 0.95;
+  transform: scale(1.1);
+}
+
+.pov-dot.active {
+  opacity: 1;
+  transform: scale(1.15);
+  border-color: #ffffff;
+}
+
+.pov-dot-0 {
+  background: var(--accent-cyan);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+}
+
+.pov-dot-1 {
+  background: var(--accent-gold);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.6);
+}
+
+.pov-dot-2 {
+  background: var(--accent-rose);
+  box-shadow: 0 0 8px rgba(251, 113, 133, 0.6);
+}
+
+/* Top-Center Subtle 3D POV Riding Indicator */
+.pov-badge {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  border-radius: 999px;
+  padding: 5px 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+
+#app.mode-advanced .pov-badge {
+  top: 14px;
+  left: calc(50% - 140px);
+}
+
+.pov-badge.is-idle {
+  opacity: 0.28;
+}
+
+.pov-badge-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  box-shadow: 0 0 10px var(--accent-cyan);
+}
+
+#pov-badge-text {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.pov-badge-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+/* Advanced Lab 3D Follow Star Pills */
+.pov-star-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.pov-star-pill {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.65);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.12s ease;
+}
+
+.pov-star-pill i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.pov-star-pill .orb-0 {
+  background: var(--accent-cyan);
+}
+
+.pov-star-pill .orb-1 {
+  background: var(--accent-gold);
+}
+
+.pov-star-pill .orb-2 {
+  background: var(--accent-rose);
+}
+
+.pov-star-pill:hover {
+  color: var(--text-primary);
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+.pov-star-pill.active {
+  color: #ffffff;
+  border-color: rgba(248, 250, 252, 0.55);
+  background: rgba(30, 41, 59, 0.92);
 }
 
 .ss-divider {

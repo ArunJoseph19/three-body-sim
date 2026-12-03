@@ -31,6 +31,7 @@ import {
   type HitTarget,
   type RenderOptions,
   type TrailColorMode,
+  type ViewMode,
 } from './renderer.ts';
 import { SimulationUI, type AppMode } from './ui.ts';
 
@@ -91,6 +92,8 @@ function initApp(): void {
     autoTrackCamera: true,
     starSizeScale: 1.0,
     glowIntensity: 1.0,
+    viewMode: '2d',
+    povTargetIndex: 0,
   };
 
   // Interactive pointer / drag state
@@ -102,8 +105,13 @@ function initApp(): void {
   let lastPointerY = 0;
 
   function isEditableNow(): boolean {
-    // Allow direct canvas dragging of stars & velocity arrows when paused in Advanced Lab
-    return appMode === 'advanced' && !isRunning && engine.endState === null;
+    // Allow direct 2D canvas dragging of stars & velocity arrows when paused in Advanced Lab
+    return (
+      appMode === 'advanced' &&
+      renderOptions.viewMode === '2d' &&
+      !isRunning &&
+      engine.endState === null
+    );
   }
 
   function applyZeroMomentumPreserveBody(editedIndex: number): void {
@@ -207,6 +215,7 @@ function initApp(): void {
     renderOptions.autoTrackCamera = true;
 
     renderer.setViewExtent(preset.recommendedZoom, 0, 0);
+    renderer.resetPovCamera(false);
 
     isRunning = autoStart;
     ui.setPresetMetadata(preset.id);
@@ -252,6 +261,7 @@ function initApp(): void {
 
     const tel = engine.getTelemetry();
     renderer.fitBodies(engine.bodies, tel.barycenter);
+    renderer.resetPovCamera(false);
 
     renderOptions.autoTrackCamera = true;
     isRunning = true;
@@ -285,6 +295,7 @@ function initApp(): void {
 
     const tel = engine.getTelemetry();
     renderer.fitBodies(engine.bodies, tel.barycenter);
+    renderer.resetPovCamera(false);
 
     isRunning = autoPlay;
     ui.setGravityDisplay(savedGravity, true);
@@ -412,8 +423,41 @@ function initApp(): void {
     ui.setMusicFeedback('Audio stream ended. Pick a source to sync again.', false);
   });
 
+  function setViewMode(mode: ViewMode): void {
+    const enteringPov = mode === 'pov3d' && renderOptions.viewMode !== 'pov3d';
+    renderOptions.viewMode = mode;
+    if (enteringPov) {
+      renderer.resetPovCamera(true);
+      renderer.triggerTransitionFade();
+    }
+    hoveredTarget = null;
+    draggingTarget = null;
+    ui.updatePovUI(renderOptions.viewMode, renderOptions.povTargetIndex);
+    updateCanvasCursor();
+  }
+
+  function selectPovTarget(index: 0 | 1 | 2): void {
+    if (renderOptions.viewMode === 'pov3d' && renderOptions.povTargetIndex === index) {
+      // Clicking the already-active star color dot toggles smoothly back to 2D Top-Down
+      setViewMode('2d');
+      return;
+    }
+    const was2d = renderOptions.viewMode === '2d';
+    renderOptions.povTargetIndex = index;
+    renderOptions.viewMode = 'pov3d';
+    if (was2d) {
+      renderer.resetPovCamera(true);
+      renderer.triggerTransitionFade();
+    }
+    // Switching between colors while already in 3D POV glides the camera across space!
+    ui.updatePovUI(renderOptions.viewMode, renderOptions.povTargetIndex);
+    updateCanvasCursor();
+  }
+
   const ui = new SimulationUI(PRESETS, engine.bodies, {
     onSetAppMode: (mode) => setAppMode(mode),
+    onSetViewMode: (mode) => setViewMode(mode),
+    onSelectPovTarget: (idx) => selectPovTarget(idx),
     onStepEternalOrbit: (delta) => stepEternalOrbit(delta),
     onAutoCycleToggle: (enabled) => {
       autoCycleEnabled = enabled;
@@ -515,6 +559,10 @@ function initApp(): void {
     },
 
     onFitCamera: () => {
+      if (renderOptions.viewMode === 'pov3d') {
+        renderer.resetPovCamera(true);
+        return;
+      }
       const tel = engine.getTelemetry();
       renderer.fitBodies(engine.bodies, tel.barycenter);
     },
@@ -635,7 +683,7 @@ function initApp(): void {
     } else {
       draggingTarget = null;
       isPanning = true;
-      if (renderOptions.autoTrackCamera) {
+      if (renderOptions.viewMode === '2d' && renderOptions.autoTrackCamera) {
         renderOptions.autoTrackCamera = false;
         ui.setAutoTrackChecked(false);
       }
@@ -671,7 +719,11 @@ function initApp(): void {
       const dy = sy - lastPointerY;
       lastPointerX = sx;
       lastPointerY = sy;
-      renderer.panByScreenDelta(dx, dy);
+      if (renderOptions.viewMode === 'pov3d') {
+        renderer.orbitPovCamera(dx, dy);
+      } else {
+        renderer.panByScreenDelta(dx, dy);
+      }
       return;
     }
 
@@ -702,6 +754,11 @@ function initApp(): void {
       const { sx, sy } = getCanvasCoords(ev);
       const zoomIntensity = Math.abs(ev.deltaY) > 40 ? 0.14 : 0.08;
       const factor = ev.deltaY < 0 ? 1 + zoomIntensity : 1 / (1 + zoomIntensity);
+
+      if (renderOptions.viewMode === 'pov3d') {
+        renderer.zoomPovCamera(factor);
+        return;
+      }
 
       if (renderOptions.autoTrackCamera) {
         renderOptions.autoTrackCamera = false;
@@ -737,6 +794,14 @@ function initApp(): void {
       }
     } else if (ev.key === 'a' || ev.key === 'A') {
       setAppMode(appMode === 'screensaver' ? 'advanced' : 'screensaver');
+    } else if (ev.key === 'v' || ev.key === 'V') {
+      setViewMode(renderOptions.viewMode === 'pov3d' ? '2d' : 'pov3d');
+    } else if (ev.key === '1') {
+      selectPovTarget(0);
+    } else if (ev.key === '2') {
+      selectPovTarget(1);
+    } else if (ev.key === '3') {
+      selectPovTarget(2);
     } else if (ev.key === 'm' || ev.key === 'M') {
       ui.toggleMusicPopover();
     } else if (ev.key === '[') {
@@ -750,8 +815,12 @@ function initApp(): void {
       renderOptions.autoTrackCamera = !renderOptions.autoTrackCamera;
       ui.setAutoTrackChecked(renderOptions.autoTrackCamera);
     } else if (ev.key === 'c' || ev.key === 'C' || ev.key === '0') {
-      const tel = engine.getTelemetry();
-      renderer.fitBodies(engine.bodies, tel.barycenter);
+      if (renderOptions.viewMode === 'pov3d') {
+        renderer.resetPovCamera(true);
+      } else {
+        const tel = engine.getTelemetry();
+        renderer.fitBodies(engine.bodies, tel.barycenter);
+      }
     } else if (ev.key === 'f' || ev.key === 'F') {
       if (!document.fullscreenElement) {
         void document.documentElement.requestFullscreen?.();
@@ -767,6 +836,7 @@ function initApp(): void {
 
   // Launch straight into clean Cosmic Screensaver on Figure-8 Choreography!
   setAppMode('screensaver');
+  ui.updatePovUI(renderOptions.viewMode, renderOptions.povTargetIndex);
   loadPreset(initialPreset.id, true, false);
 
   // =========================================================================
@@ -894,8 +964,14 @@ function initApp(): void {
 
     const telemetry = engine.getTelemetry();
 
-    // 5. Auto-Track Camera
-    if (renderOptions.autoTrackCamera && draggingTarget === null) {
+    // 5. Camera update (3D Star-Rider POV or 2D Auto-Track)
+    if (renderOptions.viewMode === 'pov3d') {
+      renderer.updatePovCamera(
+        engine.bodies,
+        renderOptions.povTargetIndex,
+        frameDtSec
+      );
+    } else if (renderOptions.autoTrackCamera && draggingTarget === null) {
       renderer.updateAutoTrack(
         engine.bodies,
         telemetry.barycenter,
